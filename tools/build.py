@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""Build a signed APK with the Android SDK command-line tools and a JDK."""
+import io, json, stat
+import argparse, hashlib, os, shutil, subprocess, tempfile, urllib.request, zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "app/src/main"
+CACHE = ROOT / ".runtime-cache"
+ARTIFACTS = {
+    "library.aar": ("https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar","579b5fb480892b1abc2b218c2089699d52759cc8d7ba256bf876453f0365faef"),
+    "ffmpeg.aar": ("https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar","0a87ffa6cf912b0fe76c1a99b9107f543ee2f247935fae2c71f0822eb7bc5f49"),
+    "yt-dlp": ("https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp","e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256")
+}
+
+def run(args):
+    subprocess.run([str(arg) for arg in args],check=True)
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as stream:
+        for block in iter(lambda:stream.read(1024 * 1024),b''): h.update(block)
+    return h.hexdigest()
+
+def fetch(name):
+    url, expected = ARTIFACTS[name]
+    file = CACHE / name
+    if not file.is_file() or digest(file) != expected:
+        tmp = file.with_suffix('.partial')
+        with urllib.request.urlopen(url, timeout=120) as src, tmp.open('wb') as dst:
+            shutil.copyfileobj(src,dst)
+        if digest(tmp) != expected: raise ValueError('Unexpected checksum: '+name)
+        tmp.replace(file)
+    return file
+
+def main():
+    args = argparse.ArgumentParser()
+    args.add_argument('--abi',default='arm64-v8a',choices=['arm64-v8a','x86_64','armeabi-v7a','x86'])
+    args.add_argument('--output',type=Path)
+    options = args.parse_args()
+    sdk = Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
+    bt = sdk/'build-tools'/'36.0.0'
+    platform = sdk/'platforms'/'android-35'/'android.jar'
+    java = Path(os.environ['JAVA_HOME'])/'bin'
+    CACHE.mkdir(exist_ok=True)
+    output = options.output or ROOT/'build'/('Linkdrop-1.2.0-'+options.abi+'.apk')
+    output = output.resolve()
+    output.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory() as temp:
+        w = Path(temp)
+        classes = w/'classes'
+        classes.mkdir()
+        (w/'gen').mkdir()
+        (w/'dex').mkdir()
+        run([bt/'aapt2','compile','--dir',SRC/'res','-o',w/'res.zip'])
+        run([bt/'aapt2','link','-o',w/'app.apk','--manifest',SRC/'AndroidManifest.xml','-I',platform,
+             '--java',w/'gen','-A',SRC/'assets',w/'res.zip'])
+        sources = list((SRC/'java').rglob('*.java')) + list((w/'gen').rglob('*.java'))
+        run([java/'javac','--release','11','-encoding','UTF-8','-classpath',platform,'-d',classes,*sources])
+        run([java/'jar','cf',w/'classes.jar','-C',classes,'.'])
+        run([bt/'d8','--min-api','29','--lib',platform,'--output',w/'dex',w/'classes.jar'])
+        with zipfile.ZipFile(w/'app.apk','a',zipfile.ZIP_DEFLATED,compresslevel=4) as apk:
+            apk.write(w/'dex/classes.dex','classes.dex')
+            apk.write(ROOT/'THIRD-PARTY.md','assets/licenses/THIRD-PARTY.md')
+            for license_file in sorted((ROOT/'licenses').glob('*.txt')):
+                apk.write(license_file,'assets/licenses/'+license_file.name)
+            extractor = fetch('yt-dlp')
+            with zipfile.ZipFile(extractor) as z:
+                if not any('yt_dlp_ejs/' in name for name in z.namelist()):
+                    raise ValueError('Missing bundled yt-dlp-ejs scripts')
+            apk.write(extractor,'assets/yt-dlp.pyz',compress_type=zipfile.ZIP_STORED)
+            for module in ('library.aar','ffmpeg.aar'):
+                with zipfile.ZipFile(fetch(module)) as aar:
+                    for entry in aar.namelist():
+                        if entry.startswith('jni/'+options.abi+'/') and entry.endswith('.so'):
+                            data = aar.read(entry)
+                            apk.writestr('lib/'+entry[4:],data)
+                            if entry.endswith('.zip.so'):
+                                with zipfile.ZipFile(io.BytesIO(data)) as nested:
+                                    links = {e.filename: nested.read(e).decode() for e in nested.infolist()
+                                             if stat.S_ISLNK(e.external_attr >> 16)}
+                                apk.writestr('assets/'+Path(entry).name+'.links',json.dumps(links))
+        with zipfile.ZipFile(w/'app.apk') as apk:
+            required = ['libpython.so','libqjs.so','libffmpeg.so','libffprobe.so','libpython.zip.so','libffmpeg.zip.so']
+            missing = [n for n in required if f'lib/{options.abi}/{n}' not in apk.namelist()]
+            if missing: raise ValueError('Missing runtime files: '+', '.join(missing))
+        run([bt/'zipalign','-p','-f','4',w/'app.apk',w/'aligned.apk'])
+        # Independent local testing key. Supply a private key for a release/update.
+        key = os.environ.get('LINKDROP_KEYSTORE')
+        if key:
+            alias = os.environ['LINKDROP_KEY_ALIAS']
+            pw = 'env:LINKDROP_STORE_PASSWORD'
+        else:
+            key = CACHE/'local-build.jks'
+            alias,pw = 'androiddebugkey','pass:android'
+            if not key.exists():
+                run([java/'keytool','-genkeypair','-storetype','JKS','-keystore',key,'-storepass','android',
+                     '-keypass','android','-alias',alias,'-keyalg','RSA','-keysize','3072','-validity','3650',
+                     '-dname','CN=Linkdrop Local Build'])
+        run([bt/'apksigner','sign','--ks',key,'--ks-key-alias',alias,'--ks-pass',pw,'--v4-signing-enabled','false','--out',output,w/'aligned.apk'])
+        run([bt/'apksigner','verify','--verbose',output])
+    print(output)
+if __name__ == '__main__': main()

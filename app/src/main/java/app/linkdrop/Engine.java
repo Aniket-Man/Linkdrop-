@@ -1,0 +1,202 @@
+package app.linkdrop;
+
+import android.content.Context;
+import org.json.JSONObject;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.zip.*;
+
+final class Engine {
+    interface Line { void read(String line); }
+
+    static class Task {
+        private Process process;
+        private boolean canceled;
+        synchronized void attach(Process p) throws InterruptedException {
+            process = p;
+            if (canceled) { p.destroyForcibly(); throw new InterruptedException(); }
+        }
+        synchronized void cancel() {
+            canceled = true;
+            if (process != null) {
+                process.destroyForcibly();
+            }
+        }
+        synchronized void check() throws InterruptedException { if (canceled) throw new InterruptedException(); }
+    }
+
+    private static final String VERSION = "engine-2026.11.23-r2";
+    static String text(InputStream input) throws IOException {
+        try (InputStream in = input; ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            copy(in,bytes); return bytes.toString("UTF-8");
+        }
+    }
+    static void copy(InputStream in, OutputStream out) throws IOException {
+        byte[] buffer = new byte[65536]; int n;
+        while ((n=in.read(buffer)) != -1) out.write(buffer,0,n);
+    }
+    static void remove(File f) {
+        if (f.isDirectory() && !Files.isSymbolicLink(f.toPath())) {
+            File[] contents = f.listFiles();
+            if (contents!=null) for (File child:contents) remove(child);
+        }
+        f.delete();
+    }
+    private static synchronized File setup(Context ctx) throws Exception {
+        File home = new File(ctx.getNoBackupFilesDir(),VERSION);
+        File nativeDir = new File(ctx.getApplicationInfo().nativeLibraryDir);
+        for (String name : Arrays.asList("libpython.so", "libqjs.so", "libffmpeg.so", "libffprobe.so")) {
+            if (!new File(nativeDir,name).canExecute()) throw new IOException("A required local runtime is missing or not executable. (LD-RUNTIME)");
+        }
+        if (new File(home,"ready").isFile() && new File(home,"yt-dlp.pyz").length()>0
+                && new File(home,"python/usr/lib").isDirectory() && new File(home,"bin/ffmpeg").canExecute()
+                && new File(home,"bin/ffprobe").canExecute()) return home;
+        remove(home);
+        if (!home.mkdirs()) throw new IOException("Could not prepare the download engine.");
+        for (String name : Arrays.asList("python","ffmpeg")) {
+            String archive = "lib"+name+".zip.so";
+            JSONObject links = new JSONObject(text(ctx.getAssets().open(archive+".links")));
+            File root = new File(home,name);
+            String prefix = root.getCanonicalPath()+File.separator;
+            try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(new File(nativeDir,archive))))) {
+                ZipEntry e;
+                while ((e=zip.getNextEntry())!=null) {
+                    File dest = new File(root,e.getName());
+                    if (!dest.getCanonicalPath().startsWith(prefix)) throw new IOException("Invalid runtime path.");
+                    if (links.has(e.getName())) continue;
+                    if (e.isDirectory()) { dest.mkdirs(); continue; }
+                    dest.getParentFile().mkdirs();
+                    try (OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) { copy(zip,out); }
+                }
+            }
+            for (Iterator<String> it=links.keys();it.hasNext();) {
+                String entry = it.next();
+                File link = new File(root,entry);
+                String target = links.getString(entry);
+                if (new File(target).isAbsolute() || !new File(link.getParentFile(),target).getCanonicalPath().startsWith(prefix))
+                    throw new IOException("Invalid runtime link.");
+                Files.createSymbolicLink(link.toPath(),new File(target).toPath());
+            }
+        }
+        try (InputStream in = ctx.getAssets().open("yt-dlp.pyz");
+             OutputStream out = new FileOutputStream(new File(home,"yt-dlp.pyz"))) { copy(in,out); }
+        File bin = new File(home,"bin");
+        if (!bin.mkdir()) throw new IOException("Could not prepare media tools.");
+        for (String name:Arrays.asList("ffmpeg","ffprobe"))
+            Files.createSymbolicLink(new File(bin,name).toPath(),new File(nativeDir,"lib"+name+".so").toPath());
+        if (!new File(home,"ready").createNewFile()) throw new IOException("Could not finish engine setup.");
+        return home;
+    }
+
+    // Private, bounded, in-memory cache. Signed URLs are never persisted in download history.
+    private static final LinkedHashMap<String,Info> infos=new LinkedHashMap<>(4,0.75f,true);
+    private static final class Info {
+        final long time=android.os.SystemClock.elapsedRealtime(); final String raw;
+        Info(String raw){this.raw=raw;}
+    }
+    static synchronized void rememberInfo(String url,String raw){
+        if(raw.length()>4_000_000)return;
+        infos.put(url,new Info(raw));while(infos.size()>3)infos.remove(infos.keySet().iterator().next());
+    }
+    static synchronized String freshInfo(String url){
+        Info i=infos.get(url);if(i==null)return null;
+        if(android.os.SystemClock.elapsedRealtime()-i.time>90_000){infos.remove(url);return null;}return i.raw;
+    }
+    static synchronized void forgetInfo(String url){infos.remove(url);}
+    static void warmUp(Context ctx) throws Exception { setup(ctx); }
+
+    static String run(Context ctx, Task task, List<String> args, Line progress) throws Exception {
+        task.check();
+        File home = setup(ctx);
+        task.check();
+        String nativeDir = ctx.getApplicationInfo().nativeLibraryDir;
+        File py = new File(home,"python/usr");
+        List<String> command = new ArrayList<>(Arrays.asList(nativeDir+"/libpython.so",new File(home,"yt-dlp.pyz").toString(),
+              "--ignore-config","--no-playlist","--cache-dir",new File(home,"yt-dlp-cache").toString(),
+              "--color","never","--socket-timeout","20",
+              "--extractor-retries","1","--no-js-runtimes","--js-runtimes","quickjs:"+nativeDir+"/libqjs.so",
+              "--ffmpeg-location",new File(home,"bin").toString()));
+        command.addAll(args);
+        ProcessBuilder pb = new ProcessBuilder(command);
+        Map<String,String> env=pb.environment();
+        env.put("LD_LIBRARY_PATH",nativeDir+":"+py+"/lib:"+new File(home,"ffmpeg/usr/lib"));
+        env.put("PATH",nativeDir+":"+new File(home,"bin")+":/system/bin");
+        env.put("SSL_CERT_FILE",py+"/etc/tls/cert.pem");
+        env.put("PYTHONHOME",py.toString());
+        env.put("PYTHONDONTWRITEBYTECODE","1");
+        env.put("HOME",home.toString());
+        env.put("TMPDIR",ctx.getCacheDir().toString());
+        Process p=pb.start();
+        task.attach(p);
+        StringBuilder errors = new StringBuilder();
+        Thread stderr = new Thread(() -> {
+            try (BufferedReader reader = reader(p.getErrorStream())) {
+                String line;
+                while ((line=reader.readLine())!=null) {
+                    if (errors.length()>12000) errors.delete(0,6000);
+                    errors.append(line).append('\n');
+                }
+            } catch (IOException ignored) { }
+        });
+        stderr.start();
+        StringBuilder data = new StringBuilder();
+        try (BufferedReader reader=reader(p.getInputStream())) {
+            String line;
+            while ((line=reader.readLine())!=null) {
+                if (progress!=null) progress.read(line);
+                else data.append(line).append('\n');
+            }
+            int exit=p.waitFor(); stderr.join(); task.check();
+            if (exit!=0) throw new IOException(EngineFailure.describe(errors.toString()));
+            return data.toString();
+        } finally { p.destroy(); }
+    }
+    static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track,String quality)throws Exception{
+        File home=setup(ctx);task.check();String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
+        String ext=AudioQuality.extension(quality);if(ext==null)ext=file.getName().substring(file.getName().lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+        if(!ext.matches("mp3|m4a|mp4|opus|ogg|flac|webm|aac|wav|mka|alac"))throw new IOException("Unsupported audio container: "+ext);
+        File output=new File(file.getParentFile(),"tagged."+ext);
+        boolean ogg=ext.equals("opus")||ext.equals("ogg");
+        boolean attached=ext.matches("mp3|m4a|mp4|flac|alac");
+        if(artwork!=null&&!ogg&&!attached)throw new IOException("Cover embedding unavailable for this container.");
+        List<String> args=new ArrayList<>(Arrays.asList(nativeDir+"/libffmpeg.so","-nostdin","-y","-v","error","-i",file.getPath()));
+        if(artwork!=null&&attached)args.addAll(Arrays.asList("-i",artwork.getPath()));
+        args.addAll(Arrays.asList("-map","0:a:0","-map_metadata","-1"));args.addAll(AudioQuality.encoding(quality));
+        if(ext.equals("mp3"))args.addAll(Arrays.asList("-id3v2_version","3"));
+        if(artwork!=null&&ogg)args.addAll(Arrays.asList("-metadata:s:a:0","METADATA_BLOCK_PICTURE="+pictureTag(artwork)));
+        if(artwork!=null&&attached)args.addAll(Arrays.asList("-map","1:v:0","-c:v","mjpeg","-vf","scale=512:512:force_original_aspect_ratio=decrease","-disposition:v:0","attached_pic","-metadata:s:v:0","title=Album cover","-metadata:s:v:0","comment=Cover (front)"));
+        for(String key:Arrays.asList("title","artist","album"))if(!track.optString(key).isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata",key+"="+track.optString(key)));
+        if(!track.optString("trackUrl").isEmpty())args.addAll(Arrays.asList("-metadata","comment="+track.optString("trackUrl")));
+        args.add(output.getPath());ProcessBuilder pb=new ProcessBuilder(args).redirectErrorStream(true);
+        pb.environment().put("LD_LIBRARY_PATH",nativeDir+":"+new File(home,"ffmpeg/usr/lib"));
+        Process p=pb.start();task.attach(p);
+        try{try(InputStream in=p.getInputStream()){byte[] b=new byte[8192];while(in.read(b)!=-1)task.check();}int exit=p.waitFor();task.check();if(exit!=0||output.length()==0)throw new IOException("Could not embed song metadata.");
+            File target=new File(file.getParentFile(),"media."+ext);
+            java.nio.file.Files.move(output.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            if(!target.equals(file))file.delete();return target;
+        }finally{p.destroy();output.delete();}
+    }
+    private static String pictureTag(File artwork)throws IOException {
+        // Normalize and bound artwork so the Ogg comment fits Android's process argument limit.
+        android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+        android.graphics.BitmapFactory.decodeFile(artwork.getPath(),bounds);
+        if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("Invalid cover image");
+        android.graphics.BitmapFactory.Options opts=new android.graphics.BitmapFactory.Options();opts.inSampleSize=1;
+        while(Math.max(bounds.outWidth,bounds.outHeight)/opts.inSampleSize>512)opts.inSampleSize*=2;
+        android.graphics.Bitmap image=android.graphics.BitmapFactory.decodeFile(artwork.getPath(),opts);
+        if(image==null)throw new IOException("Invalid cover image");
+        try {
+            ByteArrayOutputStream jpeg=new ByteArrayOutputStream();int quality=80;
+            do{jpeg.reset();image.compress(android.graphics.Bitmap.CompressFormat.JPEG,quality,jpeg);quality-=10;}while(jpeg.size()>64000&&quality>=20);
+            if(jpeg.size()>64000)throw new IOException("Cover too large");
+            ByteArrayOutputStream block=new ByteArrayOutputStream();DataOutputStream d=new DataOutputStream(block);
+            byte[] mime="image/jpeg".getBytes(StandardCharsets.US_ASCII);d.writeInt(3);d.writeInt(mime.length);d.write(mime);d.writeInt(0);d.writeInt(image.getWidth());d.writeInt(image.getHeight());d.writeInt(24);d.writeInt(0);d.writeInt(jpeg.size());jpeg.writeTo(d);d.flush();
+            return android.util.Base64.encodeToString(block.toByteArray(),android.util.Base64.NO_WRAP);
+        }finally{image.recycle();}
+    }
+    private static BufferedReader reader(InputStream in) {
+        return new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+    }
+}

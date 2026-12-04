@@ -1,0 +1,205 @@
+package app.linkdrop;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import org.json.*;
+import java.io.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class MainActivity extends Activity {
+    private WebView web;
+    private boolean ready,openedDownloads;
+    private String incoming,lookupUrl;
+    private volatile JSONObject media;
+    private Engine.Task lookup;
+    private final ExecutorService pool=Executors.newCachedThreadPool();
+    private int generation;
+    // UI-thread-only cache of display choices, never signed media URLs.
+    private static final long CACHE_TTL_MS=120_000L;
+    private static final int CACHE_LIMIT=24;
+    private static final class Cached {
+        final JSONObject value;
+        final long created=SystemClock.elapsedRealtime();
+        Cached(JSONObject value){this.value=value;}
+    }
+    private final LinkedHashMap<String,Cached> recent=new LinkedHashMap<>(16,0.75f,true);
+    private JSONObject cached(String url){
+        Cached hit=recent.get(url);
+        if(hit==null)return null;
+        if(SystemClock.elapsedRealtime()-hit.created>=CACHE_TTL_MS){recent.remove(url);return null;}
+        return hit.value;
+    }
+    private void remember(String url,JSONObject value){
+        recent.put(url,new Cached(value));
+        while(recent.size()>CACHE_LIMIT)recent.remove(recent.keySet().iterator().next());
+    }
+    private static final String ORIGIN="https://linkdrop.invalid/";
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        Transfers.init(getApplicationContext());
+        Context app=getApplicationContext();
+        // Setup is synchronized; an immediate lookup safely waits for the same setup.
+        pool.submit(()->{try{Engine.warmUp(app);}catch(Exception ignored){/* Lookup reports setup errors. */}});
+        FrameLayout root=new FrameLayout(this);
+        root.setBackgroundColor(Color.rgb(248,249,245));
+        web=new WebView(this);
+        root.addView(web,new FrameLayout.LayoutParams(-1,-1));
+        if(Build.VERSION.SDK_INT>=30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            root.setOnApplyWindowInsetsListener((v,insets) -> {
+                android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                v.setPadding(i.left,i.top,i.right,i.bottom); return insets;
+            });
+        }
+        setContentView(root);
+        WebSettings s=web.getSettings();
+        s.setJavaScriptEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.setBackgroundColor(Color.rgb(248,249,245));
+        web.addJavascriptInterface(new Bridge(),"Mobile");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r) {
+                String url=r.getUrl().toString();
+                if(url.startsWith(ORIGIN)) {
+                    String name=url.substring(ORIGIN.length());
+                    if (name.isEmpty()) name="index.html";
+                    String type;
+                    switch(name) {
+                        case "index.html":type="text/html";break;
+                        case "style.css":type="text/css";break;
+                        case "app.js":type="text/javascript";break;
+                        case "dm-sans.ttf":type="font/ttf";break;
+                        default:return denied();
+                    }
+                    try{return new WebResourceResponse(type,name.endsWith("ttf")?null:"utf-8",getAssets().open(name));}
+                    catch(IOException ignored){return denied();}
+                }
+                if (!r.isForMainFrame() && url.matches("https://i\\.scdn\\.co/image/[A-Za-z0-9]+")) return null;
+                if (!r.isForMainFrame() && url.matches("https://i\\.ytimg\\.com/vi/[A-Za-z0-9_-]{11}/mqdefault\\.jpg")) return null;
+                return denied();
+            }
+            private WebResourceResponse denied(){return new WebResourceResponse("text/plain","utf-8",new ByteArrayInputStream(new byte[0]));}
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
+        });
+        if(state==null) accept(getIntent());
+        else {incoming=state.getString("url");openedDownloads=state.getBoolean("downloads");}
+        web.loadUrl(ORIGIN);
+    }
+    private void js(String call){ if (ready && !isDestroyed()) web.evaluateJavascript(call,null); }
+    private void message(String text){js("notice("+JSONObject.quote(text)+")");}
+    private void accept(Intent intent) {
+        if(intent==null)return;
+        if(Intent.ACTION_SEND.equals(intent.getAction())) {
+            CharSequence text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if(text==null && intent.getClipData()!=null && intent.getClipData().getItemCount()>0)
+                text=intent.getClipData().getItemAt(0).getText();
+            incoming=text==null?"":text.toString(); openedDownloads=false;
+        } else if ("app.linkdrop.DOWNLOADS".equals(intent.getAction())) openedDownloads=true;
+        dispatch();
+    }
+    private void dispatch() {
+        if(!ready)return;
+        if(incoming!=null) {
+            String value=incoming; incoming=null;
+            String url=Video.url(value);
+            js("incoming("+JSONObject.quote(url==null?"":url)+")");
+        } else if(openedDownloads) js("page('library')");
+    }
+    @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);accept(i);}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("url",lookupUrl);b.putBoolean("downloads",openedDownloads);}
+    private void inspect(String input) {
+        int seq=++generation;
+        if(lookup!=null) lookup.cancel();
+        lookup=new Engine.Task(); Engine.Task job=lookup;
+        media=null; lookupUrl=Video.url(input);
+        String url=lookupUrl;
+        if(url==null){js("lookupError('Enter a YouTube or Spotify link.')");return;}
+        JSONObject hit=cached(url);
+        if(hit!=null){media=hit;js("showMedia("+hit+")");return;}
+        if(!Music.isMusic(url))js("previewThumbnail("+JSONObject.quote("https://i.ytimg.com/vi/"+url.substring(url.length()-11)+"/mqdefault.jpg")+")");
+        pool.submit(() -> {
+            try {
+                JSONObject result;
+                if(Music.isMusic(url))result=Music.inspect(url,job);
+                else {String raw=Engine.run(getApplicationContext(),job,Arrays.asList("--dump-single-json","--skip-download","--",url),null);result=Video.choices(new JSONObject(raw),url);Engine.rememberInfo(url,raw);}
+                runOnUiThread(()->{if(seq==generation){remember(url,result);media=result;js("showMedia("+result+")");}});
+            } catch(Exception e) {
+                String text=e.getMessage()==null?"Couldn’t read this video. Try again.":e.getMessage();
+                runOnUiThread(()->{if(seq==generation)js("lookupError("+JSONObject.quote(text)+")");});
+            }
+        });
+    }
+    private void startTransfers(String cancelId) {
+        Intent i=new Intent(this,TransferService.class);
+        if(cancelId!=null) i.setAction("cancel").putExtra("id",cancelId);
+        startForegroundService(i);
+    }
+    private JSONObject musicOption(JSONObject option,String quality)throws JSONException {
+        if(!AudioQuality.valid(quality))throw new IllegalArgumentException("Invalid audio quality");
+        JSONObject result=new JSONObject(option.toString());
+        result.put("quality",quality);result.put("selector",AudioQuality.selector(quality));result.put("label",AudioQuality.label(quality));return result;
+    }
+    private void enqueue(String group,int index,String quality) {
+        try {
+            if(media==null||!(group.equals("audio")||group.equals("video")))return;
+            JSONObject option=media.getJSONArray(group).getJSONObject(index);
+            if("batch".equals(option.optString("mode"))){
+                JSONArray all=media.getJSONArray("audio");for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))Transfers.add(this,media,musicOption(o,quality));}
+            } else Transfers.add(this,media,"music".equals(option.optString("mode"))?musicOption(option,quality):option);
+            startTransfers(null);
+            js("enqueued()");
+            if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
+                !getPreferences(0).getBoolean("askedNotifications",false)) {
+                getPreferences(0).edit().putBoolean("askedNotifications",true).apply();
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},17);
+            }
+        } catch(Exception e){message("Couldn’t queue that format. Look up the link again.");}
+    }
+    private void openFile(String id) {
+        JSONObject j=Transfers.get(id);
+        if(j==null||!j.optString("state").equals("done"))return;
+        Uri uri=Uri.parse(j.optString("uri"));
+        try {
+            try(android.os.ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(uri,"r")) {
+                if(fd==null) throw new FileNotFoundException();
+            }
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,getContentResolver().getType(uri)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch(ActivityNotFoundException e){message("No player is available for this format. The file is in Downloads/Linkdrop.");}
+        catch(Exception e){Transfers.state(this,id,"failed","The saved file was moved or removed. Download it again.");js("refreshJobs()");}
+    }
+    public class Bridge {
+        @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();});}
+        @JavascriptInterface public void tab(String tab){runOnUiThread(()->openedDownloads="library".equals(tab));}
+        @JavascriptInterface public void inspect(String value){runOnUiThread(()->MainActivity.this.inspect(value));}
+        @JavascriptInterface public void clear(){runOnUiThread(()->{generation++;if(lookup!=null)lookup.cancel();media=null;lookupUrl=null;});}
+        @JavascriptInterface public void paste(){runOnUiThread(()->{
+            ClipboardManager cb=getSystemService(ClipboardManager.class);
+            ClipData c=cb.getPrimaryClip();
+            if(c!=null && c.getItemCount()>0) {
+                CharSequence t=c.getItemAt(0).getText();
+                String u=Video.url(t==null?null:t.toString());
+                if(u!=null){js("incoming("+JSONObject.quote(u)+")"); return;}
+            }
+            message("Copy a YouTube or Spotify link first.");
+        });}
+        @JavascriptInterface public void download(String group,int index,String quality){runOnUiThread(()->enqueue(group,index,quality));}
+        @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}
+        @JavascriptInterface public void cancel(String id){runOnUiThread(()->startTransfers(id));}
+        @JavascriptInterface public void retry(String id){runOnUiThread(()->{if(Transfers.retry(MainActivity.this,id))startTransfers(null);});}
+        @JavascriptInterface public void open(String id){runOnUiThread(()->openFile(id));}
+    }
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.goBack && goBack()",value->{if(!"true".equals(value))super.onBackPressed();});
+    }
+    @Override protected void onDestroy(){generation++;ready=false;if(lookup!=null)lookup.cancel();pool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
+}

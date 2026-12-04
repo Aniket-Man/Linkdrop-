@@ -35,3 +35,24 @@ Local builds use a new development key in .runtime-cache/. To sign future builds
 - tools/build.py pins all native and extractor inputs. When updating yt-dlp, review the upstream version, checksum, Python and JavaScript runtime compatibility and update the Engine.VERSION directory as well.
 
 Linkdrop application source is distributed under GPL-3.0-or-later. See licenses/ and THIRD-PARTY.md for component notices.
+
+## Version 1.1 release workflow
+
+Version 1.1 adds background runtime setup, a version-scoped yt-dlp disk cache, a two-minute in-memory cache of successful format lookups (maximum 24 URLs), and early thumbnail preview. The Android version code is 2. No download-time extraction or player-client changes are included. Device speed and Android build compatibility have not yet been verified.
+
+Upload the contents of this project directory to the repository root (including `.github/workflows/release.yml`). In GitHub Actions, select **Build and publish LinkDrop 1.1** and choose **Run workflow**. The workflow builds arm64, verifies the APK signature and publishes a prerelease with the APK and SHA-256 checksum. It refuses to replace an existing release with the same tag. For an in-place upgrade from 1.0, configure the original private signing keystore using repository Actions secrets `LINKDROP_KEYSTORE_BASE64`, `LINKDROP_KEY_ALIAS`, and `LINKDROP_STORE_PASSWORD`. Otherwise the workflow uses a fresh testing key and the existing installation must be uninstalled before installing the new APK if the signatures differ. Never commit the keystore or its password.
+
+## 1.1.1 local runtime reliability update
+
+No account, API key, or backend is introduced. This revision checks packaged Python, QuickJS and FFmpeg files, uses the explicit bundled JS runtime and native library search path, rebuilds incomplete runtime caches, and no longer suppresses extractor warnings during lookup. Distinct error codes separate access restrictions, verification, authentication, runtime failures, network failures and format availability. Genuine YouTube restrictions remain outside the app's control. The stable extractor version is unchanged. The build checks that the EJS scripts and native files are present. Run `javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/EngineFailure.java tests/EngineFailureTest.java && java -cp /tmp/linkdrop-tests app.linkdrop.EngineFailureTest` to test error classification. Android compilation and on-device extraction need verification before release.
+
+## 1.2 development snapshot
+
+The unified URL field now routes public Spotify track, album and playlist URLs to an experimental metadata adapter. Available tracks are listed in the existing audio options; the last option queues all listed tracks. Metadata is obtained from public embeds; the embed schema is not a stable API and may return incomplete results. The shared yt-dlp engine searches for matching permitted audio, then converts to MP3 and embeds song metadata and permitted Spotify artwork when available. This is not a direct Spotify stream download. When duration is missing, iTunes and MusicBrainz provide rate-limited best-effort enrichment. Persistent Python, adaptive concurrency, full playlist pagination and resume are not implemented in this snapshot. Artwork retrieval or embedding can fail; the audio is retained without artwork.
+
+For video downloads, a bounded 90-second in-memory extraction cache avoids repeated extraction where yt-dlp can load the saved info JSON, with fresh extraction on failure. Three concurrent fragments are requested; progressive HTTP streams may not benefit. The existing runtime configuration and UI styling are unchanged. No new APK or Android device test is included.
+
+## Music quality selection
+The existing URL input accepts Spotify track, album and playlist identifiers. Select a track (or all listed tracks) and choose Original, MP3 128–320 kbps, M4A original/128–256 kbps, Opus original/64–160 kbps, or FLAC conversion. Original source formats depend on availability; conversion cannot improve source quality. Artwork is embedded when available and supported by the output container; unavailable artwork is reported. Collection metadata may be partial. Downloads use permitted matching sources, not Spotify audio streams. No API key is mandatory.
+
+Android build and device verification remain required.
