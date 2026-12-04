@@ -179,30 +179,65 @@ final class Engine {
         env.put("HOME",home.toString());
         env.put("TMPDIR",ctx.getCacheDir().toString());
     }
-    static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track,String quality)throws Exception{
-        File home=setup(ctx);task.check();String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
-        String ext=AudioQuality.extension(quality);if(ext==null)ext=file.getName().substring(file.getName().lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
-        if(!ext.matches("mp3|m4a|mp4|opus|ogg|flac|webm|aac|wav|mka|alac"))throw new IOException("Unsupported audio container: "+ext);
+    private static String extension(File file) {
+        return file.getName().substring(file.getName().lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
+    }
+    private static File audioTool(Context ctx,Task task,List<String> options,File output)throws Exception {
+        File home=setup(ctx);task.check();
+        List<String> args=new ArrayList<>(Arrays.asList(ctx.getApplicationInfo().nativeLibraryDir+"/libffmpeg.so","-nostdin","-y","-v","error"));
+        args.addAll(options);args.add(output.getPath());
+        ProcessBuilder pb=new ProcessBuilder(args).redirectErrorStream(true);configure(ctx,home,pb);
+        Process p=pb.start();
+        boolean ok=false;
+        try {
+            task.attach(p);
+            try(InputStream in=p.getInputStream()){byte[] b=new byte[8192];while(in.read(b)!=-1)task.check();}
+            int exit=p.waitFor();task.check();
+            if(exit!=0||!output.isFile()||output.length()==0) {
+                android.util.Log.w("LinkDropAudio","FFmpeg audio processing exit="+exit);
+                throw new IOException("Audio postprocessing failed.");
+            }
+            ok=true;return output;
+        }finally{task.detach(p);p.destroy();if(!ok)output.delete();}
+    }
+    static File convertMusic(Context ctx,Task task,File file,String quality)throws Exception {
+        String ext=AudioQuality.extension(quality);if(ext==null)return file;
+        File output=new File(file.getParentFile(),"converted."+ext);
+        List<String> args=new ArrayList<>(Arrays.asList("-i",file.getPath(),"-map","0:a:0","-vn"));
+        args.addAll(AudioQuality.encoding(quality));
+        return audioTool(ctx,task,args,output);
+    }
+    static File normalizeCover(File artwork)throws IOException {
+        if(artwork==null)return null;
+        android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+        android.graphics.BitmapFactory.decodeFile(artwork.getPath(),bounds);
+        if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException("Invalid cover");
+        android.graphics.BitmapFactory.Options opts=new android.graphics.BitmapFactory.Options();opts.inSampleSize=1;
+        while(Math.max(bounds.outWidth,bounds.outHeight)/opts.inSampleSize>512)opts.inSampleSize*=2;
+        android.graphics.Bitmap image=android.graphics.BitmapFactory.decodeFile(artwork.getPath(),opts);
+        if(image==null)throw new IOException("Invalid cover");
+        File jpg=new File(artwork.getParentFile(),"cover.jpg");
+        try(OutputStream out=new FileOutputStream(jpg)){
+            if(!image.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,out))throw new IOException("Invalid cover");
+        }finally{image.recycle();}
+        return jpg;
+    }
+    static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
+        String ext=extension(file);
+        if(!ext.matches("mp3|m4a|mp4|opus|ogg|flac|webm|aac|wav|mka|alac"))throw new IOException("Unsupported audio container");
         File output=new File(file.getParentFile(),"tagged."+ext);
         boolean ogg=ext.equals("opus")||ext.equals("ogg");
         boolean attached=ext.matches("mp3|m4a|mp4|flac|alac");
         if(artwork!=null&&!ogg&&!attached)throw new IOException("Cover embedding unavailable for this container.");
-        List<String> args=new ArrayList<>(Arrays.asList(nativeDir+"/libffmpeg.so","-nostdin","-y","-v","error","-i",file.getPath()));
+        List<String> args=new ArrayList<>(Arrays.asList("-i",file.getPath()));
         if(artwork!=null&&attached)args.addAll(Arrays.asList("-i",artwork.getPath()));
-        args.addAll(Arrays.asList("-map","0:a:0","-map_metadata","-1"));args.addAll(AudioQuality.encoding(quality));
+        args.addAll(Arrays.asList("-map","0:a:0","-c:a","copy"));
         if(ext.equals("mp3"))args.addAll(Arrays.asList("-id3v2_version","3"));
         if(artwork!=null&&ogg)args.addAll(Arrays.asList("-metadata:s:a:0","METADATA_BLOCK_PICTURE="+pictureTag(artwork)));
-        if(artwork!=null&&attached)args.addAll(Arrays.asList("-map","1:v:0","-c:v","mjpeg","-vf","scale=512:512:force_original_aspect_ratio=decrease","-disposition:v:0","attached_pic","-metadata:s:v:0","title=Album cover","-metadata:s:v:0","comment=Cover (front)"));
+        if(artwork!=null&&attached)args.addAll(Arrays.asList("-map","1:v:0","-c:v","copy","-disposition:v:0","attached_pic","-metadata:s:v:0","title=Album cover","-metadata:s:v:0","comment=Cover (front)"));
         for(String key:Arrays.asList("title","artist","album"))if(!track.optString(key).isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata",key+"="+track.optString(key)));
-        if(!track.optString("trackUrl").isEmpty())args.addAll(Arrays.asList("-metadata","comment="+track.optString("trackUrl")));
-        args.add(output.getPath());ProcessBuilder pb=new ProcessBuilder(args).redirectErrorStream(true);
-        pb.environment().put("LD_LIBRARY_PATH",nativeDir+":"+new File(home,"ffmpeg/usr/lib"));
-        Process p=pb.start();task.attach(p);
-        try{try(InputStream in=p.getInputStream()){byte[] b=new byte[8192];while(in.read(b)!=-1)task.check();}int exit=p.waitFor();task.check();if(exit!=0||output.length()==0)throw new IOException("Could not embed song metadata.");
-            File target=new File(file.getParentFile(),"media."+ext);
-            java.nio.file.Files.move(output.toPath(),target.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            if(!target.equals(file))file.delete();return target;
-        }finally{p.destroy();output.delete();}
+        if(!track.optString("trackUrl").isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata","comment="+track.optString("trackUrl")));
+        return audioTool(ctx,task,args,output);
     }
     private static String pictureTag(File artwork)throws IOException {
         // Normalize and bound artwork so the Ogg comment fits Android's process argument limit.

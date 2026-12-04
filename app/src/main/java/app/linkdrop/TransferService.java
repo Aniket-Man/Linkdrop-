@@ -107,7 +107,7 @@ public class TransferService extends Service {
     private void runJob(JSONObject j,Engine.Task operation) {
         String id=j.optString("id"),title=j.optString("title");
         File folder=new File(new File(getCacheDir(),"jobs"),id);
-        Uri pending=null; boolean artworkMissing=false;
+        Uri pending=null; String warning=""; boolean originalFallback=false;
         try {
             if (!folder.mkdirs()) throw new IOException("Could not create temporary download folder.");
             update(title,"Preparing",-1,true);
@@ -153,11 +153,25 @@ public class TransferService extends Service {
             if (outputs==null||outputs.length!=1) throw new IOException("The media file could not be finalized.");
             File file=outputs[0];
             if(music){
-                update(title,"Adding song information",-1,true);JSONObject track=o.getJSONObject("track");File art=Music.cover(track,folder,operation); artworkMissing=art==null;
+                JSONObject track=o.getJSONObject("track");
                 String quality=o.optString("quality","mp3-320");
-                try{file=Engine.tagMusic(this,operation,file,art,track,quality);}catch(Exception e){operation.check();if(art==null)throw e;file=Engine.tagMusic(this,operation,file,null,track,quality); artworkMissing=true;}
+                update(title,"Preparing audio quality",-1,true);
+                MusicFinalize.Result converted=MusicFinalize.finish(file,AudioQuality.extension(quality)!=null,
+                    sourceFile->Engine.convertMusic(this,operation,sourceFile,quality),operation::check);
+                file=converted.file;originalFallback=converted.fallback;
+                if(originalFallback)warning="Requested conversion unavailable; saved downloaded audio in its available format. ";
+                update(title,"Adding song information",-1,true);
+                File art=null;
+                try{art=Engine.normalizeCover(Music.cover(track,folder,operation));}
+                catch(Exception e){operation.check();}
+                final File cover=art;
+                MusicFinalize.Result tagged=MusicFinalize.tag(file,cover,
+                    (sourceFile,image)->Engine.tagMusic(this,operation,sourceFile,image,track),operation::check);
+                file=tagged.file;
+                if(tagged.fallback)warning+="Saved; song metadata could not be embedded. ";
+                else if(tagged.coverMissing)warning+="Saved; cover artwork could not be embedded. ";
             }
-            String ext=file.getName().substring(6);
+            String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
             boolean audio=!o.getString("mode").equals("video");
             if (audio && ext.equals("webm")) mime="audio/webm";
@@ -166,7 +180,7 @@ public class TransferService extends Service {
             if(safe.isEmpty()) safe="YouTube";
             if(safe.length()>90) safe=safe.substring(0,safe.offsetByCodePoints(0,Math.min(75,safe.codePointCount(0,safe.length()))));
             ContentValues values=new ContentValues();
-            values.put(MediaStore.Downloads.DISPLAY_NAME,safe+" ("+o.getString("label").replace(" · "," ")+")."+ext);
+            values.put(MediaStore.Downloads.DISPLAY_NAME,safe+" ("+(originalFallback?"Source audio":o.getString("label").replace(" · "," "))+")."+ext);
             values.put(MediaStore.Downloads.MIME_TYPE,mime);
             values.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Linkdrop");
             values.put(MediaStore.Downloads.IS_PENDING,1);
@@ -182,7 +196,7 @@ public class TransferService extends Service {
             synchronized(this) {
                 operation.check(); values.clear(); values.put(MediaStore.Downloads.IS_PENDING,0);
                 if(getContentResolver().update(pending,values,null,null)!=1) throw new IOException("Could not publish the download.");
-                pending=null; Transfers.state(this,id,"done",artworkMissing?"Saved; cover artwork unavailable or unsupported.":"");
+                pending=null; Transfers.state(this,id,"done",warning.trim());
             }
         } catch(Exception e) {
             if(FragmentPolicy.backOff(e.getMessage()))conservativeUntil=SystemClock.elapsedRealtime()+120_000L;
