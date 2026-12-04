@@ -131,7 +131,7 @@ public class MainActivity extends Activity {
             try {
                 JSONObject result;
                 if(Music.isMusic(url))result=Music.inspect(url,job);
-                else {String raw=Engine.run(getApplicationContext(),job,Arrays.asList("--dump-single-json","--skip-download","--",url),null);result=Video.choices(new JSONObject(raw),url);Engine.rememberInfo(url,raw);}
+                else {String raw=Engine.lookup(getApplicationContext(),job,Arrays.asList("--dump-single-json","--skip-download","--",url));result=Video.choices(new JSONObject(raw),url);Engine.rememberInfo(url,raw);}
                 runOnUiThread(()->{if(seq==generation){remember(url,result);media=result;js("showMedia("+result+")");}});
             } catch(Exception e) {
                 String text=e.getMessage()==null?"Couldn’t read this video. Try again.":e.getMessage();

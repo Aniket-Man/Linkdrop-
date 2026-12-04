@@ -18,6 +18,7 @@ final class Engine {
             process = p;
             if (canceled) { p.destroyForcibly(); throw new InterruptedException(); }
         }
+        synchronized void detach(Process p) { if (process==p) process=null; }
         synchronized void cancel() {
             canceled = true;
             if (process != null) {
@@ -105,29 +106,42 @@ final class Engine {
         if(android.os.SystemClock.elapsedRealtime()-i.time>90_000){infos.remove(url);return null;}return i.raw;
     }
     static synchronized void forgetInfo(String url){infos.remove(url);}
-    static void warmUp(Context ctx) throws Exception { setup(ctx); }
+    static void warmUp(Context ctx) throws Exception {
+        File home=setup(ctx);
+        try { LookupWorker.warm(ctx,home); } catch (IOException ignored) { /* CLI fallback */ }
+    }
+    static String lookup(Context ctx,Task task,List<String> args)throws Exception {
+        long started=android.os.SystemClock.elapsedRealtime();
+        File home=setup(ctx);
+        try { return LookupWorker.request(ctx,home,task,args); }
+        catch (LookupWorker.Rejected e) { throw e; }
+        catch (IOException e) { task.check(); return run(ctx,task,args,null); }
+        finally { android.util.Log.d("LinkDropTiming","lookup ms="+(android.os.SystemClock.elapsedRealtime()-started)); }
+    }
+    static List<String> lookupArgs(Context ctx,File home,List<String> args) {
+        String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
+        List<String> result=new ArrayList<>(Arrays.asList(
+              "--ignore-config","--no-playlist","--cache-dir",new File(home,"yt-dlp-cache").toString(),
+              "--color","never","--socket-timeout","20",
+              "--extractor-retries","1","--no-js-runtimes","--js-runtimes","quickjs:"+nativeDir+"/libqjs.so",
+              "--ffmpeg-location",new File(home,"bin").toString()));
+        result.addAll(args);return result;
+    }
+    static Process startLookupWorker(Context ctx,File home)throws IOException {
+        String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
+        String script=text(ctx.getAssets().open("lookup_worker.py"));
+        ProcessBuilder pb=new ProcessBuilder(nativeDir+"/libpython.so","-u","-c",script,new File(home,"yt-dlp.pyz").toString());
+        configure(ctx,home,pb);return pb.start();
+    }
 
     static String run(Context ctx, Task task, List<String> args, Line progress) throws Exception {
         task.check();
         File home = setup(ctx);
         task.check();
         String nativeDir = ctx.getApplicationInfo().nativeLibraryDir;
-        File py = new File(home,"python/usr");
-        List<String> command = new ArrayList<>(Arrays.asList(nativeDir+"/libpython.so",new File(home,"yt-dlp.pyz").toString(),
-              "--ignore-config","--no-playlist","--cache-dir",new File(home,"yt-dlp-cache").toString(),
-              "--color","never","--socket-timeout","20",
-              "--extractor-retries","1","--no-js-runtimes","--js-runtimes","quickjs:"+nativeDir+"/libqjs.so",
-              "--ffmpeg-location",new File(home,"bin").toString()));
-        command.addAll(args);
-        ProcessBuilder pb = new ProcessBuilder(command);
-        Map<String,String> env=pb.environment();
-        env.put("LD_LIBRARY_PATH",nativeDir+":"+py+"/lib:"+new File(home,"ffmpeg/usr/lib"));
-        env.put("PATH",nativeDir+":"+new File(home,"bin")+":/system/bin");
-        env.put("SSL_CERT_FILE",py+"/etc/tls/cert.pem");
-        env.put("PYTHONHOME",py.toString());
-        env.put("PYTHONDONTWRITEBYTECODE","1");
-        env.put("HOME",home.toString());
-        env.put("TMPDIR",ctx.getCacheDir().toString());
+        List<String> command=new ArrayList<>(Arrays.asList(nativeDir+"/libpython.so",new File(home,"yt-dlp.pyz").toString()));
+        command.addAll(lookupArgs(ctx,home,args));
+        ProcessBuilder pb=new ProcessBuilder(command);configure(ctx,home,pb);
         Process p=pb.start();
         task.attach(p);
         StringBuilder errors = new StringBuilder();
@@ -151,7 +165,19 @@ final class Engine {
             int exit=p.waitFor(); stderr.join(); task.check();
             if (exit!=0) throw new IOException(EngineFailure.describe(errors.toString()));
             return data.toString();
-        } finally { p.destroy(); }
+        } finally { task.detach(p); p.destroy(); }
+    }
+    private static void configure(Context ctx,File home,ProcessBuilder pb) {
+        String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
+        File py=new File(home,"python/usr");
+        Map<String,String> env=pb.environment();
+        env.put("LD_LIBRARY_PATH",nativeDir+":"+py+"/lib:"+new File(home,"ffmpeg/usr/lib"));
+        env.put("PATH",nativeDir+":"+new File(home,"bin")+":/system/bin");
+        env.put("SSL_CERT_FILE",py+"/etc/tls/cert.pem");
+        env.put("PYTHONHOME",py.toString());
+        env.put("PYTHONDONTWRITEBYTECODE","1");
+        env.put("HOME",home.toString());
+        env.put("TMPDIR",ctx.getCacheDir().toString());
     }
     static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track,String quality)throws Exception{
         File home=setup(ctx);task.check();String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;

@@ -1,10 +1,12 @@
-name: Build and publish LinkDrop 1.2.0
+name: Build and publish LinkDrop 1.2.1
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 permissions:
   contents: write
 concurrency:
-  group: linkdrop-release-v1.2.0
+  group: linkdrop-release-v1.2.1
   cancel-in-progress: false
 jobs:
   release:
@@ -15,6 +17,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Test lookup protocol and engine policies
+        run: |
+          set -euo pipefail
+          python3 tests/test_lookup_worker.py
+          mkdir -p /tmp/linkdrop-tests
+          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest}.java
+          for test in AudioQualityTest EngineFailureTest FragmentPolicyTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$test; done
+          node --check app/src/main/assets/app.js
+          python3 -m py_compile tools/build.py app/src/main/assets/lookup_worker.py
       - name: Install Android SDK packages
         run: sdkmanager 'platforms;android-35' 'build-tools;36.0.0'
       - name: Build signed arm64 APK
@@ -33,23 +44,24 @@ jobs:
           else
             echo '::warning::No release signing key configured; this build uses a new local testing key and cannot update an existing differently signed installation.'
           fi
-          python3 tools/build.py --abi arm64-v8a --output build/Linkdrop-1.2.0-arm64.apk
-          sha256sum build/Linkdrop-1.2.0-arm64.apk > build/Linkdrop-1.2.0-arm64.apk.sha256
+          python3 tools/build.py --abi arm64-v8a --output build/Linkdrop-1.2.1-arm64.apk
+          sha256sum build/Linkdrop-1.2.1-arm64.apk > build/Linkdrop-1.2.1-arm64.apk.sha256
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Linkdrop-1.2.0-arm64
+          name: Linkdrop-1.2.1-arm64
           path: |
-            build/Linkdrop-1.2.0-arm64.apk
-            build/Linkdrop-1.2.0-arm64.apk.sha256
+            build/Linkdrop-1.2.1-arm64.apk
+            build/Linkdrop-1.2.1-arm64.apk.sha256
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           HAS_SIGNING_KEY: ${{ secrets.LINKDROP_KEYSTORE_BASE64 != '' }}
         run: |
           set -euo pipefail
-          notes='LinkDrop 1.2.0: shared YouTube and experimental Spotify link processing, selectable music formats, artwork tagging and cached extraction. Device performance and platform compatibility have not been verified.'
+          notes='LinkDrop 1.2.1: lookup-only persistent Python worker with CLI fallback, adaptive per-job fragment limits, and shared YouTube and experimental Spotify processing. Device performance and platform compatibility have not been verified.'
           if [[ "$HAS_SIGNING_KEY" != 'true' ]]; then
             notes="$notes This APK uses a new local testing signing key; it cannot update a differently signed installation in place."
           fi
-          gh release create v1.2.0 build/Linkdrop-1.2.0-arm64.apk build/Linkdrop-1.2.0-arm64.apk.sha256 --target "$GITHUB_SHA" --title 'LinkDrop 1.2.0' --notes "$notes" --prerelease
+          if gh release view v1.2.1 >/dev/null 2>&1; then echo "Release exists; leaving it unchanged."; exit 0; fi
+          gh release create v1.2.1 build/Linkdrop-1.2.1-arm64.apk build/Linkdrop-1.2.1-arm64.apk.sha256 --target "$GITHUB_SHA" --title 'LinkDrop 1.2.1' --notes "$notes" --prerelease

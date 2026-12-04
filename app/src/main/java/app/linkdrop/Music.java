@@ -104,7 +104,7 @@ final class Music {
     }
     static String resolve(Context ctx,Engine.Task task,JSONObject t)throws Exception{
         enrich(t,task);String artist=t.getString("artist"),title=t.getString("title");
-        JSONObject search=new JSONObject(Engine.run(ctx,task,Arrays.asList("--flat-playlist","--dump-single-json","--skip-download","--","ytsearch5:"+artist+" "+title+" official audio"),null));
+        JSONObject search=new JSONObject(Engine.lookup(ctx,task,Arrays.asList("--flat-playlist","--dump-single-json","--skip-download","--","ytsearch5:"+artist+" "+title+" official audio")));
         JSONArray entries=search.optJSONArray("entries");if(entries!=null)for(int i=0;i<entries.length();i++){
             JSONObject c=entries.optJSONObject(i);if(c!=null&&matches(t,c)&&c.optString("id").matches("[A-Za-z0-9_-]{11}"))return "https://www.youtube.com/watch?v="+c.getString("id");
         }

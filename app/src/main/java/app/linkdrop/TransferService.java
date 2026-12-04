@@ -22,6 +22,7 @@ public class TransferService extends Service {
     private volatile String currentId="";
     private volatile Engine.Task task;
     private long lastNotification;
+    private long conservativeUntil;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -91,6 +92,18 @@ public class TransferService extends Service {
             getSystemService(NotificationManager.class).notify(NOTIFY,notice(title,stage+(pct<0?"":" · "+pct+"%"),pct));
         }
     }
+    private int fragmentWorkers() {
+        try {
+            android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+            android.net.Network network=cm==null?null:cm.getActiveNetwork();
+            android.net.NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
+            boolean unmetered=caps!=null&&caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+            int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
+            PowerManager pm=getSystemService(PowerManager.class);
+            ActivityManager am=getSystemService(ActivityManager.class);
+            return FragmentPolicy.workers(unmetered,kbps,pm!=null&&pm.isPowerSaveMode(),am!=null&&am.isLowRamDevice(),pm==null?0:pm.getCurrentThermalStatus(),SystemClock.elapsedRealtime()<conservativeUntil);
+        } catch(RuntimeException e) {return 2;}
+    }
     private void runJob(JSONObject j,Engine.Task operation) {
         String id=j.optString("id"),title=j.optString("title");
         File folder=new File(new File(getCacheDir(),"jobs"),id);
@@ -107,7 +120,9 @@ public class TransferService extends Service {
             String source=j.getString("url");
             boolean music="music".equals(o.optString("mode"));
             if(music){source=Music.resolve(this,operation,o.getJSONObject("track"));args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));}
-            args.addAll(Arrays.asList("--concurrent-fragments","3"));
+            int fragments=fragmentWorkers();
+            args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
+            android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
             Engine.Line listener=line -> {
                 if(line.startsWith("LD|")) {
                     String[] f=line.split("\\|",-1); int pct=-1;
@@ -127,6 +142,7 @@ public class TransferService extends Service {
                     Engine.run(this,operation,cached,listener);completed=true;
                 }catch(Exception e){
                     operation.check();Engine.forgetInfo(source);
+                    if(!FragmentPolicy.refreshCached(e.getMessage()))throw e;
                     File[] files=folder.listFiles();if(files!=null)for(File partial:files)Engine.remove(partial);
                     update(title,"Refreshing formats",-1,true);
                 }finally{info.delete();}
@@ -169,6 +185,7 @@ public class TransferService extends Service {
                 pending=null; Transfers.state(this,id,"done",artworkMissing?"Saved; cover artwork unavailable or unsupported.":"");
             }
         } catch(Exception e) {
+            if(FragmentPolicy.backOff(e.getMessage()))conservativeUntil=SystemClock.elapsedRealtime()+120_000L;
             synchronized(this) {
                 if(!"canceled".equals(j.optString("state"))) Transfers.state(this,id,"failed",e.getMessage()==null?"Download interrupted. Try again.":e.getMessage());
             }
