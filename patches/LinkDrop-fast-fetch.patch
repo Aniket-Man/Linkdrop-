@@ -1,0 +1,103 @@
+diff --git a/app/src/main/assets/app.js b/app/src/main/assets/app.js
+index 3896fbc..3f7d8ba 100644
+--- a/app/src/main/assets/app.js
++++ b/app/src/main/assets/app.js
+@@ -23,10 +23,18 @@ function notice(msg){clearTimeout(toastTimer);$('toast').textContent=msg;$('toas
+ function page(name){tab=name;$('capture').hidden=name!=='capture';$('library').hidden=name!=='library';for(const [id,t] of [['navLink','capture'],['navLib','library']]){const active=name===t;$(id).classList.toggle('active',active);if(active)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');}Mobile.tab(name);window.scrollTo(0,0);refreshJobs();}
+ function stage(which){view=which;const home=which==='home';for(const id of ['intro','linkform','recents'])$(id).hidden=!home;$('lookup').hidden=home;for(const id of ['result','error','loading'])$(id).hidden=id!==which;window.scrollTo(0,0);}
+ function incoming(value){page('capture');$('link').value=value;if(value)analyze();else {reset();notice('Share a YouTube video or Shorts link.');}}
+-function analyze(){const value=$('link').value.trim();if(!value){$('link').focus();notice('Paste a YouTube link first.');return;}document.activeElement.blur();data=null;stage('loading');Mobile.inspect(value);}
+-function reset(){Mobile.clear();data=null;stage('home');refreshJobs();}
+-function lookupError(msg){stage('error');$('errText').textContent=msg;}
+-function showMedia(media){data=media;selection={video:0,audio:0};mode=media.video.length?'video':'audio';$('videoTitle').textContent=media.title;$('metadata').textContent=[media.channel,duration(media.duration)].filter(Boolean).join(' · ');const img=$('thumb');img.hidden=true;img.onload=()=>{img.hidden=false;};img.onerror=()=>{img.hidden=true;};img.src=media.thumbnail;stage('result');renderFormats();}
++function clearPreview(){const img=$('lookupThumb');if(img)img.remove();}
++function previewThumbnail(url){
++  if(view!=='loading')return;
++  clearPreview();const img=el('img');img.id='lookupThumb';img.alt='Video thumbnail';img.hidden=true;
++  img.style.cssText='width:160px;max-width:100%;border-radius:9px;margin:0 auto 16px;';
++  img.onload=()=>{if(img.isConnected&&view==='loading'){img.hidden=false;img.style.display='block';}};
++  img.onerror=()=>img.remove();$('loading').prepend(img);img.src=url;
++}
++function analyze(){const value=$('link').value.trim();if(!value){$('link').focus();notice('Paste a YouTube link first.');return;}document.activeElement.blur();data=null;clearPreview();stage('loading');Mobile.inspect(value);}
++function reset(){clearPreview();Mobile.clear();data=null;stage('home');refreshJobs();}
++function lookupError(msg){clearPreview();stage('error');$('errText').textContent=msg;}
++function showMedia(media){clearPreview();data=media;selection={video:0,audio:0};mode=media.video.length?'video':'audio';$('videoTitle').textContent=media.title;$('metadata').textContent=[media.channel,duration(media.duration)].filter(Boolean).join(' · ');const img=$('thumb');img.hidden=true;img.onload=()=>{img.hidden=false;};img.onerror=()=>{img.hidden=true;};img.src=media.thumbnail;stage('result');renderFormats();}
+ function renderFormats(){
+   const opts=data[mode];const list=$('choices');list.textContent='';
+   for(const key of ['video','audio']){$(key+'Mode').disabled=!data[key].length;$(key+'Mode').setAttribute('aria-pressed',String(key===mode));}
+diff --git a/app/src/main/java/app/linkdrop/Engine.java b/app/src/main/java/app/linkdrop/Engine.java
+index 992d053..1b7e1db 100644
+--- a/app/src/main/java/app/linkdrop/Engine.java
++++ b/app/src/main/java/app/linkdrop/Engine.java
+@@ -85,6 +85,8 @@ final class Engine {
+         return home;
+     }
+ 
++    static void warmUp(Context ctx) throws Exception { setup(ctx); }
++
+     static String run(Context ctx, Task task, List<String> args, Line progress) throws Exception {
+         task.check();
+         File home = setup(ctx);
+@@ -92,7 +94,8 @@ final class Engine {
+         String nativeDir = ctx.getApplicationInfo().nativeLibraryDir;
+         File py = new File(home,"python/usr");
+         List<String> command = new ArrayList<>(Arrays.asList(nativeDir+"/libpython.so",new File(home,"yt-dlp.pyz").toString(),
+-              "--ignore-config","--no-playlist","--no-cache-dir","--color","never","--socket-timeout","20",
++              "--ignore-config","--no-playlist","--cache-dir",new File(home,"yt-dlp-cache").toString(),
++              "--color","never","--socket-timeout","20",
+               "--extractor-retries","1","--js-runtimes","quickjs:"+nativeDir+"/libqjs.so",
+               "--ffmpeg-location",new File(home,"bin").toString()));
+         command.addAll(args);
+diff --git a/app/src/main/java/app/linkdrop/MainActivity.java b/app/src/main/java/app/linkdrop/MainActivity.java
+index 189fa9a..cace8f7 100644
+--- a/app/src/main/java/app/linkdrop/MainActivity.java
++++ b/app/src/main/java/app/linkdrop/MainActivity.java
+@@ -24,10 +24,32 @@ public class MainActivity extends Activity {
+     private Engine.Task lookup;
+     private final ExecutorService pool=Executors.newCachedThreadPool();
+     private int generation;
++    // UI-thread-only cache of display choices, never signed media URLs.
++    private static final long CACHE_TTL_MS=120_000L;
++    private static final int CACHE_LIMIT=24;
++    private static final class Cached {
++        final JSONObject value;
++        final long created=SystemClock.elapsedRealtime();
++        Cached(JSONObject value){this.value=value;}
++    }
++    private final LinkedHashMap<String,Cached> recent=new LinkedHashMap<>(16,0.75f,true);
++    private JSONObject cached(String url){
++        Cached hit=recent.get(url);
++        if(hit==null)return null;
++        if(SystemClock.elapsedRealtime()-hit.created>=CACHE_TTL_MS){recent.remove(url);return null;}
++        return hit.value;
++    }
++    private void remember(String url,JSONObject value){
++        recent.put(url,new Cached(value));
++        while(recent.size()>CACHE_LIMIT)recent.remove(recent.keySet().iterator().next());
++    }
+     private static final String ORIGIN="https://linkdrop.invalid/";
+     @Override public void onCreate(Bundle state) {
+         super.onCreate(state);
+         Transfers.init(getApplicationContext());
++        Context app=getApplicationContext();
++        // Setup is synchronized; an immediate lookup safely waits for the same setup.
++        pool.submit(()->{try{Engine.warmUp(app);}catch(Exception ignored){/* Lookup reports setup errors. */}});
+         FrameLayout root=new FrameLayout(this);
+         root.setBackgroundColor(Color.rgb(248,249,245));
+         web=new WebView(this);
+@@ -101,11 +123,14 @@ public class MainActivity extends Activity {
+         media=null; lookupUrl=Video.url(input);
+         String url=lookupUrl;
+         if(url==null){js("lookupError('Enter a YouTube video or Shorts link.')");return;}
++        JSONObject hit=cached(url);
++        if(hit!=null){media=hit;js("showMedia("+hit+")");return;}
++        js("previewThumbnail("+JSONObject.quote("https://i.ytimg.com/vi/"+url.substring(url.length()-11)+"/mqdefault.jpg")+")");
+         pool.submit(() -> {
+             try {
+                 String raw=Engine.run(getApplicationContext(),job,Arrays.asList("--dump-single-json","--skip-download","--no-warnings","--",url),null);
+                 JSONObject result=Video.choices(new JSONObject(raw),url);
+-                runOnUiThread(()->{if(seq==generation){media=result;js("showMedia("+result+")");}});
++                runOnUiThread(()->{if(seq==generation){remember(url,result);media=result;js("showMedia("+result+")");}});
+             } catch(Exception e) {
+                 String text=e.getMessage()==null?"Couldn’t read this video. Try again.":e.getMessage();
+                 runOnUiThread(()->{if(seq==generation)js("lookupError("+JSONObject.quote(text)+")");});
