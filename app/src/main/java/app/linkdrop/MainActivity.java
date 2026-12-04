@@ -154,7 +154,10 @@ public class MainActivity extends Activity {
             if(media==null||!(group.equals("audio")||group.equals("video")))return;
             JSONObject option=media.getJSONArray(group).getJSONObject(index);
             if("batch".equals(option.optString("mode"))){
-                JSONArray all=media.getJSONArray("audio");for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))Transfers.add(this,media,musicOption(o,quality));}
+                JSONArray all=media.getJSONArray("audio");
+                List<JSONObject> batch=new ArrayList<>();
+                for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))batch.add(musicOption(o,quality));}
+                Transfers.addBatch(this,media,batch);
             } else Transfers.add(this,media,"music".equals(option.optString("mode"))?musicOption(option,quality):option);
             startTransfers(null);
             js("enqueued()");

@@ -44,11 +44,20 @@ final class Transfers {
     private static void save(Context ctx) {
         ctx.getSharedPreferences("downloads",0).edit().putString("rows",rows.toString()).commit();
     }
-    static synchronized JSONObject add(Context ctx,JSONObject media,JSONObject option) throws JSONException {
-        init(ctx);
-        JSONObject job=Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):media.getString("title"),
+    private static JSONObject newJob(JSONObject media,JSONObject option) throws JSONException {
+        return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):media.getString("title"),
             "option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis());
-        rows.put(job); save(ctx); return job;
+    }
+    static synchronized JSONObject add(Context ctx,JSONObject media,JSONObject option) throws JSONException {
+        init(ctx);JSONObject job=newJob(media,option);rows.put(job);save(ctx);return job;
+    }
+    static synchronized void addBatch(Context ctx,JSONObject media,java.util.List<JSONObject> options)throws JSONException {
+        init(ctx);
+        // Validate the whole batch before mutating the queue, then persist once.
+        java.util.ArrayList<JSONObject> prepared=new java.util.ArrayList<>();
+        for(JSONObject option:options)prepared.add(newJob(media,option));
+        for(JSONObject job:prepared)rows.put(job);
+        save(ctx);
     }
     static synchronized JSONObject get(String id) {
         for (int i=0;i<rows.length();i++) {JSONObject j=rows.optJSONObject(i); if(j.optString("id").equals(id)) return j;}

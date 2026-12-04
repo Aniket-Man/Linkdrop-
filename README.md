@@ -56,3 +56,10 @@ For video downloads, a bounded 90-second in-memory extraction cache avoids repea
 The existing URL input accepts Spotify track, album and playlist identifiers. Select a track (or all listed tracks) and choose Original, MP3 128–320 kbps, M4A original/128–256 kbps, Opus original/64–160 kbps, or FLAC conversion. Original source formats depend on availability; conversion cannot improve source quality. Artwork is embedded when available and supported by the output container; unavailable artwork is reported. Collection metadata may be partial. Downloads use permitted matching sources, not Spotify audio streams. No API key is mandatory.
 
 Android build and device verification remain required.
+
+## 1.2.1 performance prerelease
+
+- A lookup-only Python process is prewarmed and reused for recent YouTube format lookups and song matching. It expires after 45 seconds idle; the existing one-shot CLI remains the fallback if the protocol fails. Platform access errors are not bypassed.
+- Fragment concurrency is chosen per job (1–6 workers), taking account of the reported network bandwidth, metering, battery saver, low-RAM devices, thermal status and recent transfer failures. This applies to supported fragmented streams only, not every HTTP transfer. Bulk queue insertion uses one persistence write; actual transfers remain sequential to preserve existing progress and cancellation semantics.
+- Logcat tag `LinkDropTiming` records lookup duration and chosen fragment count without media URLs. Run device benchmarks on the same authorized media and network before drawing speed conclusions.
+- Pushes to main run protocol/policy tests, build and publish a prerelease only after successful build and signing. Without the original signing secret, the build uses a temporary local testing key. Device compatibility, playlist access and speed remain to be verified. Spotify metadata is public and may be partial; the app never downloads protected Spotify audio directly.
