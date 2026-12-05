@@ -1,0 +1,42 @@
+name: Verify LinkDrop permanent signing
+on:
+  push:
+    branches: ['check/permanent-signing']
+permissions:
+  contents: read
+jobs:
+  signing-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate all three secrets and test private key
+        shell: bash
+        env:
+          LINKDROP_KEYSTORE_BASE64: ${{ secrets.LINKDROP_KEYSTORE_BASE64 }}
+          LINKDROP_KEY_ALIAS: ${{ secrets.LINKDROP_KEY_ALIAS }}
+          LINKDROP_STORE_PASSWORD: ${{ secrets.LINKDROP_STORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for name in LINKDROP_KEYSTORE_BASE64 LINKDROP_KEY_ALIAS LINKDROP_STORE_PASSWORD; do
+            if [[ -z "${!name}" ]]; then echo "::error::$name missing or empty"; exit 1; fi
+            echo "$name is configured"
+          done
+          test "$LINKDROP_KEY_ALIAS" = linkdrop || { echo "::error::Alias should be linkdrop"; exit 1; }
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          if ! printf '%s' "$LINKDROP_KEYSTORE_BASE64" | base64 --decode > "$temp/key.p12" 2>/dev/null; then
+            echo "::error::Keystore Base64 is invalid"; exit 1
+          fi
+          if ! keytool -list -keystore "$temp/key.p12" -storetype PKCS12 -alias "$LINKDROP_KEY_ALIAS" -storepass:env LINKDROP_STORE_PASSWORD > "$temp/key-info" 2>&1; then
+            echo "::error::Cannot open keystore with configured alias and password"; exit 1
+          fi
+          printf 'Signing validation only\n' > "$temp/test.txt"
+          jar cf "$temp/test.jar" -C "$temp" test.txt
+          if ! jarsigner -keystore "$temp/key.p12" -storetype PKCS12 -storepass:env LINKDROP_STORE_PASSWORD "$temp/test.jar" "$LINKDROP_KEY_ALIAS" > "$temp/sign-log" 2>&1; then
+            echo "::error::Private key cannot sign with configured password"; exit 1
+          fi
+          if ! jarsigner -verify "$temp/test.jar" > "$temp/verify-log" 2>&1 || ! grep -q 'jar verified' "$temp/verify-log"; then
+            echo "::error::Signature verification failed"; exit 1
+          fi
+          echo "Keystore opened; private key signing and signature verification passed."
+          echo "No APK built. No release published."
