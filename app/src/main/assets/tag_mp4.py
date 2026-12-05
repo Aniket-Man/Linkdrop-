@@ -1,6 +1,9 @@
 """Tag a private audio copy; never re-encode or overwrite input."""
 import base64,json,shutil,sys,re
 from pathlib import Path
+import unicodedata
+def normalized(value):
+    return unicodedata.normalize("NFC",value.replace("\r\n","\n").replace("\r","\n")).strip()
 
 def main():
     wheel, source, destination, artwork, metadata=sys.argv[1:]
@@ -57,10 +60,14 @@ def main():
     if isinstance(checked,MP4):
         if image and (not checked.get("covr") or bytes(checked["covr"][0])!=image):raise ValueError("Cover not saved")
         if "title" in fields and checked.get("\u00a9nam")!=[fields["title"]]:raise ValueError("Title not saved")
-        if "lyrics" in fields and checked.get("\u00a9lyr")!=[fields["lyrics"]]:raise ValueError("Lyrics not saved")
+        if "lyrics" in fields and not any(normalized(v)==normalized(fields["lyrics"]) for v in checked.get("\u00a9lyr",[])):raise ValueError("Lyrics not saved")
+        if synced and checked.get("----:com.apple.iTunes:SYNCEDLYRICS")!=[synced.encode("utf-8")]:raise ValueError("Synced lyrics not saved")
     elif isinstance(checked.tags,ID3):
-        if "lyrics" in fields and not any(str(v.text)==fields["lyrics"] for v in checked.tags.getall("USLT")):raise ValueError("Lyrics not saved")
+        if "lyrics" in fields and not any(normalized(str(v.text))==normalized(fields["lyrics"]) for v in checked.tags.getall("USLT")):raise ValueError("Lyrics not saved")
         if image and not any(v.data==image for v in checked.tags.getall("APIC")):raise ValueError("Cover not saved")
     else:
-        if "lyrics" in fields and checked.get("lyrics")!=[fields["lyrics"]]:raise ValueError("Lyrics not saved")
+        if "lyrics" in fields and not any(normalized(v)==normalized(fields["lyrics"]) for v in checked.get("lyrics",[])):raise ValueError("Lyrics not saved")
+        if synced and checked.get("syncedlyrics")!=[synced]:raise ValueError("Synced lyrics not saved")
+        if image and isinstance(checked,FLAC) and not any(v.data==image for v in checked.pictures):raise ValueError("Cover not saved")
+        if image and not isinstance(checked,FLAC) and not checked.get("metadata_block_picture"):raise ValueError("Cover not saved")
 if __name__=="__main__":main()

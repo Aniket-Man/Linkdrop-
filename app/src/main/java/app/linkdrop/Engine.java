@@ -201,6 +201,7 @@ final class Engine {
         env.put("SSL_CERT_FILE",py+"/etc/tls/cert.pem");
         env.put("PYTHONHOME",py.toString());
         env.put("PYTHONDONTWRITEBYTECODE","1");
+        env.put("PYTHONUTF8","1");env.put("PYTHONIOENCODING","utf-8");
         env.put("HOME",home.toString());
         env.put("TMPDIR",ctx.getCacheDir().toString());
     }
@@ -260,7 +261,7 @@ final class Engine {
     }
     private static File tagMp4(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
         File home=setup(ctx);task.check();
-        File output=new File(file.getParentFile(),"tagged."+extension(file));
+        File output=File.createTempFile("tagged-","."+extension(file),file.getParentFile());
         File wheel=mutagenWheel(ctx,home);
         String script=text(ctx.getAssets().open("tag_mp4.py"));
         String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
@@ -282,17 +283,30 @@ final class Engine {
         String script=text(ctx.getAssets().open("read_lyrics.py"));
         ProcessBuilder pb=new ProcessBuilder(ctx.getApplicationInfo().nativeLibraryDir+"/libpython.so","-u","-c",script,wheel.getPath(),file.getPath()).redirectErrorStream(true);
         configure(ctx,home,pb);Process process=pb.start();
-        try{task.attach(process);String result;try(InputStream in=process.getInputStream()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){task.check();if(bytes.size()+n>450000)throw new IOException("Lyrics too large");bytes.write(b,0,n);}result=bytes.toString("UTF-8");}int status=process.waitFor();task.check();return status==0?new JSONObject(result):new JSONObject();}
+        try{task.attach(process);String result;try(InputStream in=process.getInputStream()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){task.check();if(bytes.size()+n>450000)throw new IOException("Lyrics too large");bytes.write(b,0,n);}result=bytes.toString("UTF-8");}int status=process.waitFor();task.check();if(status!=0)throw new IOException("Lyrics metadata reader failed (LD-TAG-READ)");return new JSONObject(result);}
         finally{task.detach(process);process.destroyForcibly();}
+    }
+    static String normalizeLyrics(String value){
+        return java.text.Normalizer.normalize(value.replace("\r\n","\n").replace('\r','\n'),java.text.Normalizer.Form.NFC).trim();
+    }
+    static boolean lyricsMatch(String expected,String actual){return !expected.isEmpty()&&normalizeLyrics(expected).equals(normalizeLyrics(actual));}
+    static File embedLyrics(Context ctx,Task task,File file,JSONObject track)throws Exception{
+        File candidate=tagMp4(ctx,task,file,null,track);
+        try{
+            JSONObject read=localLyricsInfo(ctx,task,candidate);
+            if(!lyricsMatch(track.optString("lyrics"),read.optString("plain")))throw new IOException("Lyrics read-back mismatch (LD-TAG-VERIFY)");
+            if(track.has("syncedLyrics")&&read.optString("synced").isEmpty())throw new IOException("Synced lyrics missing (LD-TAG-SYNC)");
+            return candidate;
+        }catch(Exception ex){candidate.delete();throw ex;}
     }
     static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
         String ext=extension(file);
         if(ext.matches("m4a|mp4|mp3|flac|opus|ogg")){
             try{return tagMp4(ctx,task,file,artwork,track);}
-            catch(Exception ex){task.check();if(ex instanceof InterruptedException)throw ex;android.util.Log.w("LinkDropAudio","Direct MP4 tagging failed; using FFmpeg fallback");}
+            catch(Exception ex){task.check();if(ex instanceof InterruptedException)throw ex;android.util.Log.w("LinkDropAudio","Direct audio tagging failed; using FFmpeg fallback");}
         }
         if(!ext.matches("mp3|m4a|mp4|opus|ogg|flac|webm|aac|wav|mka|alac"))throw new IOException("Unsupported audio container");
-        File output=new File(file.getParentFile(),"tagged."+ext);
+        File output=File.createTempFile("tagged-","."+ext,file.getParentFile());
         boolean ogg=ext.equals("opus")||ext.equals("ogg");
         boolean attached=ext.matches("mp3|m4a|mp4|flac|alac");
         if(artwork!=null&&!ogg&&!attached)throw new IOException("Cover embedding unavailable for this container.");

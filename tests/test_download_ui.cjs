@@ -37,6 +37,10 @@ const jobs=[
    await page.evaluate(()=>{window.testJobs[0].progress.percent=75;refreshJobs();});
    assert.equal(await page.locator('.detail-percent').textContent(),'75%');
    if(width===390){fs.mkdirSync('build/ui-preview',{recursive:true});await page.screenshot({path:'build/ui-preview/download-details.png'});}
+   await page.evaluate(()=>{window.testJobs[0].progress={phase:'Embedding lyrics',percent:-1,speed:'3.8 MB/s',downloaded:'12 MB',eta:'Processing'};refreshJobs();});
+   assert.equal(await page.locator('.detail-step.current strong').textContent(),'Embedding lyrics');
+   assert.deepEqual(await page.locator('.detail-metrics strong').allTextContents(),['3.8 MB/s','12 MB','Processing']);
+   await page.evaluate(()=>{window.testJobs[0].progress={phase:'Downloading audio',percent:75,speed:'3.8 MB/s'};refreshJobs();});
    await page.locator('#closeJob').click();
    assert(await page.locator('#jobOverlay').isHidden());
    assert.equal(await row.locator('.job-percent').textContent(),'75%');

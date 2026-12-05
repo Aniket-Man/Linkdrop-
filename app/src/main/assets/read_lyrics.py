@@ -24,4 +24,6 @@ elif tags:
             v=value[0] if isinstance(value,list) else value
             synced=v.decode("utf-8") if isinstance(v,bytes) else str(v)
             break
-print(json.dumps({"plain":plain[:50000],"synced":synced[:60000],"duration":getattr(getattr(audio,"info",None),"length",0)},ensure_ascii=False))
+if audio is None: raise ValueError("Unsupported audio format")
+# ASCII JSON transport remains valid even if the Android Python locale is ASCII.
+print(json.dumps({"plain":plain,"synced":synced,"duration":getattr(getattr(audio,"info",None),"length",0)},ensure_ascii=True))

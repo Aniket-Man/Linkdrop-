@@ -81,7 +81,7 @@ final class Transfers {
         for (int i=0;i<rows.length();i++) {
             JSONObject j=rows.optJSONObject(i);
             if (j.optString("state").equals("queued")&&!excluded.contains(j.optString("id"))) {
-                put(j,"state","active");j.remove("message"); save(ctx); progress(j.optString("id"),-1,"Preparing","","",""); return j;
+                put(j,"state","active");j.remove("message");j.remove("summary");progress.remove(j.optString("id")); save(ctx); progress(j.optString("id"),-1,"Preparing","","",""); return j;
             }
         }
         return null;
@@ -89,11 +89,14 @@ final class Transfers {
     static synchronized boolean retry(Context ctx,String id) {
         JSONObject j=get(id);
         if (j==null||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
-        put(j,"state","queued"); j.remove("message");j.remove("assets"); save(ctx); return true;
+        put(j,"state","queued"); j.remove("message");j.remove("assets");j.remove("summary"); save(ctx); return true;
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
         JSONObject j=get(id); if (j==null) return;
         put(j,"state",state); put(j,"message",message); if(!"active".equals(state))progress.remove(id); save(ctx);
+    }
+    static synchronized void summary(Context ctx,String id,JSONObject summary){
+        JSONObject j=get(id);if(j!=null){put(j,"summary",summary);save(ctx);}
     }
     static synchronized void assets(Context ctx,String id,JSONObject report){
         JSONObject j=get(id);if(j==null)return;put(j,"assets",report);save(ctx);
@@ -104,7 +107,16 @@ final class Transfers {
     static synchronized boolean hasQueued(){for(int i=0;i<rows.length();i++)if("queued".equals(rows.optJSONObject(i).optString("state")))return true;return false;}
     static synchronized void progress(String id,int pct,String text,String speed,String downloaded,String eta) {
         if(get(id)==null||!"active".equals(get(id).optString("state")))return;
-        try{progress.put(id,Video.obj("percent",pct,"phase",text,"speed",speed,"downloaded",downloaded,"eta",eta));}catch(JSONException ignored){}
+        try{
+            JSONObject prior=progress.get(id);
+            boolean downloading=text.startsWith("Downloading");
+            if(prior!=null){
+                if(speed.isEmpty())speed=prior.optString("speed");
+                if(downloaded.isEmpty())downloaded=prior.optString("downloaded");
+            }
+            if(!downloading)eta="Processing";
+            progress.put(id,Video.obj("percent",pct,"phase",text,"speed",speed,"downloaded",downloaded,"eta",eta));
+        }catch(JSONException ignored){}
     }
     static synchronized String snapshot() throws JSONException {
         JSONArray copy=new JSONArray(rows.toString());

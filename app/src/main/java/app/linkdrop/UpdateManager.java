@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 
 final class UpdateManager {
     static final String ROOT="https://github.com/Aniket-Man/Linkdrop-/releases/download/";
+    private static final String LATEST= "https://github.com/Aniket-Man/Linkdrop-/releases/latest/download/update.json";
     static final String ACTION="app.linkdrop.UPDATE";
     static final int JOB=12404, NOTIFY=12405;
     private static final AtomicBoolean downloading=new AtomicBoolean();
@@ -33,10 +34,10 @@ final class UpdateManager {
     }
     private static HttpURLConnection connect(String input,long offset,boolean api)throws Exception{
         URL url=new URL(input);
-        if(!api&&!safeAsset(input))throw new IOException("Unexpected release asset");
+        if(!api&&!safeAsset(input)&&!LATEST.equals(input))throw new IOException("Unexpected release asset");
         for(int i=0;i<5;i++){
-            HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","LinkDrop-Updater/1.2.6");c.setRequestProperty("Accept-Encoding","identity");
-            if(api)c.setRequestProperty("Accept","application/vnd.github+json");
+            HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","LinkDrop-Updater/1.2.6");c.setRequestProperty("Accept-Encoding","identity");c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");
+            if(api){c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");}
             if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
             int status=c.getResponseCode();
             if(status>=300&&status<400){
@@ -61,28 +62,51 @@ final class UpdateManager {
         for(android.content.pm.Signature s:info.signingInfo.getApkContentsSigners())out.add(hex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray())));
         return out;
     }
+    private static JSONObject validate(Context ctx,JSONObject item,long code,Set<String> certs)throws Exception{
+        long version=item.optLong("versionCode");String url=item.optString("apkUrl"),digest=item.optString("sha256");
+        if(version<=0)throw new IOException("Invalid release version");
+        if(version<=code)return null;
+        if(!ctx.getPackageName().equals(item.optString("packageName"))||!"arm64-v8a".equals(item.optString("abi")))throw new IOException("Update package or device architecture mismatch");
+        if(!safeAsset(url)||!url.endsWith(".apk")||!digest.matches("[a-f0-9]{64}")||item.optLong("size")<=0||item.optLong("size")>350000000L)throw new IOException("Invalid release manifest");
+        if(!certs.contains(item.optString("certificateSha256")))throw new IOException("Update signing certificate does not match this installation");
+        return item;
+    }
+    private static boolean newerTag(String tag,String installed){
+        try{String[] a=tag.substring(1).split("[-.]"),b=installed.split("[-.]");for(int i=0;i<3;i++){int x=Integer.parseInt(a[i]),y=Integer.parseInt(b[i]);if(x!=y)return x>y;}}catch(Exception ignored){}return false;
+    }
     static JSONObject check(Context ctx)throws Exception{
         long code=installedCode(ctx);boolean beta=prefs(ctx).getString("channel","stable").equals("beta");
-        if(!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a"))return null;
+        if(!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a"))throw new IOException("No ARM64 update for this device");
         Set<String> installed=certs(ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES));
-        JSONArray releases=new JSONArray(read("https://api.github.com/repos/Aniket-Man/Linkdrop-/releases?per_page=30",2000000,true));
-        JSONObject best=null;long bestCode=code;
-        for(int i=0;i<releases.length();i++){
-            JSONObject release=releases.optJSONObject(i);if(release==null||release.optBoolean("draft")||(!beta&&release.optBoolean("prerelease")))continue;
-            String tag=release.optString("tag_name");if(!tag.matches("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?"))continue;
-            // Skip releases without our manifest; avoid querying unrelated assets.
-            JSONArray assets=release.optJSONArray("assets");if(assets==null)continue;
-            String manifest=null;Set<String> urls=new HashSet<>();
-            for(int j=0;j<assets.length();j++){JSONObject asset=assets.optJSONObject(j);if(asset==null)continue;String u=asset.optString("browser_download_url");if(!safeAsset(u)||!u.startsWith(ROOT+tag+"/"))continue;urls.add(u);if("update.json".equals(asset.optString("name")))manifest=u;}
-            if(manifest==null)continue;
-            JSONObject item;
-            try{item=new JSONObject(read(manifest,64000,false));}catch(Exception ex){continue;}
-            long v=item.optLong("versionCode");String url=item.optString("apkUrl"),digest=item.optString("sha256"),cert=item.optString("certificateSha256");
-            if(v<=bestCode||!ctx.getPackageName().equals(item.optString("packageName"))||!"arm64-v8a".equals(item.optString("abi"))||!urls.contains(url)||!url.endsWith(".apk")||!digest.matches("[a-f0-9]{64}")||!installed.contains(cert)||item.optLong("size")<=0||item.optLong("size")>350000000L)continue;
-            item.put("notes",release.optString("body","").substring(0,Math.min(6000,release.optString("body","").length())));
-            item.put("beta",release.optBoolean("prerelease"));best=item;bestCode=v;
-        }
-        return best;
+        JSONObject best=null;long bestCode=code;String failure=null;boolean listed=false;
+        try{
+            JSONArray releases=new JSONArray(read("https://api.github.com/repos/Aniket-Man/Linkdrop-/releases?per_page=30",2000000,true));listed=true;
+            for(int i=0;i<releases.length();i++){
+                JSONObject release=releases.optJSONObject(i);if(release==null||release.optBoolean("draft")||(!beta&&release.optBoolean("prerelease")))continue;
+                String tag=release.optString("tag_name");if(!tag.matches("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?"))continue;
+                JSONArray assets=release.optJSONArray("assets");String manifest=null;Set<String> urls=new HashSet<>();
+                if(assets!=null)for(int k=0;k<assets.length();k++){JSONObject asset=assets.optJSONObject(k);if(asset==null)continue;String u=asset.optString("browser_download_url");if(!safeAsset(u)||!u.startsWith(ROOT+tag+"/"))continue;urls.add(u);if("update.json".equals(asset.optString("name")))manifest=u;}
+                if(manifest==null){if(newerTag(tag,version(ctx)))failure="New release has no update manifest";continue;}
+                try{
+                    JSONObject item=new JSONObject(read(manifest,64000,false));
+                    if(item.optLong("versionCode")<=bestCode)continue;
+                    validate(ctx,item,bestCode,installed);
+                    if(!urls.contains(item.optString("apkUrl")))throw new IOException("APK missing from release");
+                    String notes=release.optString("body","");item.put("notes",notes.substring(0,Math.min(6000,notes.length())));item.put("beta",release.optBoolean("prerelease"));best=item;bestCode=item.optLong("versionCode");
+                }catch(Exception ex){if(newerTag(tag,version(ctx)))failure=ex.getMessage()==null?"Manifest could not be read":ex.getMessage();}
+            }
+        }catch(Exception e){failure=e.getMessage()==null?"GitHub release list unavailable":e.getMessage();}
+        // Public stable latest asset works independently of the GitHub API quota/list cache.
+        if(!beta||best==null)try{
+            JSONObject stable=new JSONObject(read(LATEST,64000,false));
+            JSONObject checked=validate(ctx,stable,bestCode,installed);
+            if(checked!=null){checked.put("beta",false);checked.put("notes","Stable LinkDrop update");return checked;}
+            if(best==null&&listed&&failure==null)return null;
+            if(best==null&&!listed&&stable.optLong("versionCode")==code)return null;
+        }catch(Exception e){if(failure==null)failure=e.getMessage()==null?"Latest release could not be read":e.getMessage();}
+        if(best!=null)return best;
+        if(failure!=null)throw new IOException(failure);
+        return null;
     }
     static void schedule(Context ctx){
         JobScheduler scheduler=ctx.getSystemService(JobScheduler.class);

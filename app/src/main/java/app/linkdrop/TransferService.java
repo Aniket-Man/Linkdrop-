@@ -122,6 +122,7 @@ public class TransferService extends Service {
         String id=j.optString("id"),title=j.optString("title");
         File folder=new File(new File(getCacheDir(),"jobs"),id);
         Uri pending=null; String warning=""; boolean originalFallback=false;
+        final DownloadStats stats=new DownloadStats(SystemClock.elapsedRealtime());
         Future<File> coverFuture=null; File savedCover=null; JSONObject lyrics=null; JSONObject extras=null; JSONObject report=new JSONObject();
         try {
             if (!folder.mkdirs()&&!folder.isDirectory()) throw new IOException("Could not create temporary download folder.");
@@ -129,7 +130,7 @@ public class TransferService extends Service {
             update(id,title,"Preparing",-1,true);
             JSONObject o=j.getJSONObject("option");
             List<String> args=new ArrayList<>(Arrays.asList("--newline","--progress","--no-simulate","--no-warnings",
-                "--progress-template","download:LD|%(progress._percent_str)s|%(info.vcodec)s|%(progress._speed_str)s|%(progress._downloaded_bytes_str)s|%(progress._eta_str)s","--print","post_process:LD_PROCESS %(id)s",
+                "--progress-template","download:LD|%(progress._percent_str)s|%(info.vcodec)s|%(progress._speed_str)s|%(progress._downloaded_bytes_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s","--print","post_process:LD_PROCESS %(id)s",
                 "-f",o.getString("selector"),"-o",new File(folder,"media.%(ext)s").getPath()));
             if(o.optString("selector").contains("+")) args.addAll(Arrays.asList("--merge-output-format",o.getString("ext")));
             if(o.getString("mode").equals("extract")) args.add("-x");
@@ -155,7 +156,9 @@ public class TransferService extends Service {
                 if(line.startsWith("LD|")) {
                     String[] f=line.split("\\|",-1); int pct=-1;
                     try {pct=Math.max(0,Math.min(100,(int)Double.parseDouble(f[1].replace("%","").trim())));} catch(Exception ignored) {}
-                    update(id,title,!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video",pct,false,stat(f,3),stat(f,4),stat(f,5));
+                    String phase=!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video";
+                    stats.sample(stat(f,10),DownloadStats.number(stat(f,6)),DownloadStats.number(stat(f,7)),DownloadStats.number(stat(f,8)),DownloadStats.number(stat(f,9)),SystemClock.elapsedRealtime());
+                    update(id,title,phase,pct,false,stats.speed().isEmpty()?stat(f,3):stats.speed(),stats.downloaded().isEmpty()?stat(f,4):stats.downloaded(),stats.eta().isEmpty()?stat(f,5):stats.eta());
                 } else if (line.contains("LD_PROCESS")||line.startsWith("[Merger]")||line.startsWith("[ExtractAudio]")) {
                     update(id,title,split?"Merging video and audio":"Finishing media",-1,true);
                 }
@@ -193,6 +196,7 @@ public class TransferService extends Service {
             File[] outputs=folder.listFiles(f -> f.isFile()&&f.getName().matches("media\\.[A-Za-z0-9]{1,8}")&&f.length()>0);
             if (outputs==null||outputs.length!=1) throw new IOException("The media file could not be finalized.");
             File file=outputs[0];
+            stats.transferred(file.length(),SystemClock.elapsedRealtime());
             if(music){
                 String quality=o.optString("quality","mp3-320");
                 update(id,title,"Preparing audio quality",-1,true);
@@ -218,21 +222,27 @@ public class TransferService extends Service {
                 }
                 if(coverFuture!=null)try{savedCover=coverFuture.get(35,TimeUnit.SECONDS);}catch(Exception ex){operation.check();coverFuture.cancel(true);}
                 final File cover=extras.optBoolean("cover",true)?savedCover:null;
-                update(id,title,"Adding cover and lyrics",-1,true);
+                update(id,title,"Embedding album artwork",-1,true,stats.speed(),stats.downloaded(),"Processing");
+                JSONObject basic=new JSONObject(track.toString());basic.remove("lyrics");basic.remove("syncedLyrics");
                 MusicFinalize.Result tagged=MusicFinalize.tag(file,cover,
-                    (sourceFile,image)->Engine.tagMusic(this,operation,sourceFile,image,track),operation::check);
+                    (sourceFile,image)->Engine.tagMusic(this,operation,sourceFile,image,basic),operation::check);
                 file=tagged.file;
                 if(tagged.fallback)warning+="Song metadata could not be embedded. ";
                 else if(extras.optBoolean("cover",true)&&tagged.coverMissing)warning+=cover==null?"Spotify cover artwork unavailable. ":"Cover was retrieved but embedding failed. ";
+                report.put("cover",extras.optBoolean("cover",true)?(cover!=null&&!tagged.coverMissing&&!tagged.fallback?"embedded":"unavailable"):"skipped");
+                update(id,title,"Embedding lyrics",-1,true);
                 if(track.has("lyrics")){
                     try{
-                        JSONObject verified=Engine.localLyricsInfo(this,operation,file);
-                        boolean ok=track.optString("lyrics").equals(verified.optString("plain"));
-                        report.put("embeddedLyrics",ok?"verified":"failed");
-                        if(!ok)warning+="Lyrics not embedded; separate lyrics file may be available. ";
-                    }catch(Exception ex){operation.check();report.put("embeddedLyrics","unverified");warning+="Could not verify embedded lyrics. ";}
+                        File candidate=Engine.embedLyrics(this,operation,file,track);
+                        file=candidate;
+                        report.put("embeddedLyrics","verified");
+                    }catch(Exception ex){operation.check();report.put("embeddedLyrics","failed");report.put("embedError","Direct lyrics writing or read-back failed. Saved separate lyrics when available.");warning+="Lyrics not verified inside audio; separate lyrics file may be available. ";}
                 }else report.put("embeddedLyrics",extras.optBoolean("lyrics",true)?"unavailable":"skipped");
-                report.put("cover",extras.optBoolean("cover",true)?(cover!=null&&!tagged.coverMissing&&!tagged.fallback?"embedded":"unavailable"):"skipped");
+                update(id,title,"Verifying saved metadata",-1,true);
+                if("verified".equals(report.optString("embeddedLyrics"))){
+                    try{JSONObject verified=Engine.localLyricsInfo(this,operation,file);if(!Engine.lyricsMatch(track.optString("lyrics"),verified.optString("plain")))throw new IOException("Read-back mismatch");}
+                    catch(Exception ex){operation.check();report.put("embeddedLyrics","unverified");warning+="Could not verify embedded lyrics. ";}
+                }
                 if(extras.optBoolean("jpg",false)&&savedCover==null)warning+="Separate artwork unavailable. ";
             }
             String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
@@ -286,6 +296,7 @@ public class TransferService extends Service {
                     catch(Exception ex){report.put("jpg","failed");warning+="Separate artwork could not be saved. ";}
                 }
             }
+            Transfers.summary(this,id,Video.obj("speed",stats.average(),"downloaded",DownloadStats.size(file.length()),"eta",stats.elapsed(SystemClock.elapsedRealtime())));
             Transfers.assets(this,id,report);
             Transfers.state(this,id,"done",warning.trim());
             try{completion(id,title,audio);}catch(RuntimeException ignored){/* Notification failure cannot invalidate a saved download. */}

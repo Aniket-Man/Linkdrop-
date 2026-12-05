@@ -121,14 +121,14 @@ function closeJob(){currentJobId=null;$('jobOverlay').hidden=true;document.body.
 function openJob(id){currentJobId=id;$('jobOverlay').hidden=false;document.body.classList.add('detail-open');try{latestJobs=(JSON.parse(Mobile.jobs()).jobs||[]);}catch{}$('jobDetails').dataset.key='';drawJob();}
 function drawJob(){
  const j=latestJobs.find(v=>v.id===currentJobId),root=$('jobDetails');if(!j){root.replaceChildren(el('p','','Download not found'));return;}
- const p=j.progress||{},assets=j.assets||{},music=j.option.mode==='music',audio=j.option.mode!=='video',phase=p.phase||'',done=j.state==='done',active=j.state==='active';
+ const p=j.state==='done'?(j.summary||{}):(j.progress||{}),assets=j.assets||{},music=j.option.mode==='music',audio=j.option.mode!=='video',phase=p.phase||'',done=j.state==='done',active=j.state==='active';
  // Use real worker milestones. Unknown durations never receive artificial percentages.
  const split=!audio&&String(j.option.selector||'').includes('+');
- const steps=music?['Link verified','Matching song found','Downloading audio','Converting audio format','Finding lyrics','Embedding artwork and lyrics','Saving to device']:split?['Link verified','Downloading video','Downloading audio','Merging video and audio','Saving to device']:['Link verified',audio?'Downloading audio':'Downloading video','Finishing media','Saving to device'];
+ const steps=music?['Link verified','Matching song found','Downloading audio','Converting audio format','Finding lyrics','Embedding album artwork','Embedding lyrics','Verifying saved metadata','Saving to device']:split?['Link verified','Downloading video','Downloading audio','Merging video and audio','Saving to device']:['Link verified',audio?'Downloading audio':'Downloading video','Finishing media','Saving to device'];
  let index=0;
- if(active){index=music?(phase.includes('Finding matching')?1:phase.includes('Downloading')||phase.includes('retrying')?2:phase.includes('Finishing')||phase.includes('Preparing audio')||phase.includes('Adding song')?3:phase.includes('Finding lyrics')?4:phase.includes('Adding cover')?5:phase.includes('Saving')?6:1):(split?(phase.includes('Saving')?4:phase.includes('Merging')||phase.includes('Finishing')?3:phase.includes('Downloading audio')?2:1):(phase.includes('Saving')?3:phase.includes('Finishing')?2:1));}
+ if(active){index=music?(phase.includes('Finding matching')?1:phase.includes('Downloading')||phase.includes('retrying')?2:phase.includes('Finishing')||phase.includes('Preparing audio')||phase.includes('Adding song')?3:phase.includes('Finding lyrics')?4:phase.includes('Embedding album')||phase.includes('Adding cover')?5:phase.includes('Embedding lyrics')?6:phase.includes('Verifying saved')?7:phase.includes('Saving')?8:1):(split?(phase.includes('Saving')?4:phase.includes('Merging')||phase.includes('Finishing')?3:phase.includes('Downloading audio')?2:1):(phase.includes('Saving')?3:phase.includes('Finishing')?2:1));}
  if(done)index=steps.length;
- const key=JSON.stringify([j.id,j.state,phase,j.message,assets]);
+ const key=JSON.stringify([j.id,j.state,phase,j.message,assets,done?j.summary:null]);
  if(root.dataset.key===key){patchDetail(root,p);return;}root.dataset.key=key;
  const oldScroll=root.scrollTop;root.replaceChildren();
  const head=el('div','detail-media'),tile=el('span','tile');tile.append(icon(audio?'audio':'video'));if(j.thumbnail){const img=el('img','job-cover');img.alt='';img.onerror=()=>img.remove();img.src=j.thumbnail;tile.append(img);}const title=el('div');title.append(el('h3','',j.title),el('p','',j.option.label),el('p','detail-status',done?'Download complete':j.state==='queued'?'Waiting in queue':active?phase:j.state==='failed'?'Download failed':'Canceled'));head.append(tile,title);root.append(head);
@@ -138,15 +138,18 @@ function drawJob(){
    if(j.state==='queued'||j.state==='failed'||j.state==='canceled')state=i===0?'complete':'waiting';
    if(music&&i===4&&j.option.extras&&j.option.extras.lyrics===false&&j.option.extras.lrc===false&&j.option.extras.txt===false)state='skipped';
    if(done&&music&&i===4&&assets.lyrics==='unavailable')state='warning';
-   if(done&&music&&i===5&&assets.embeddedLyrics==='skipped'&&assets.cover==='skipped')state='skipped';
-   if(done&&music&&i===5&&(['failed','unverified','unavailable'].includes(assets.embeddedLyrics)||assets.cover==='unavailable'))state='warning';
+   if(music&&i===5&&assets.cover==='skipped')state='skipped';
+   if(done&&music&&i===5&&assets.cover==='unavailable')state='warning';
+   if(music&&i===6&&assets.embeddedLyrics==='skipped')state='skipped';
+   if(music&&i===6&&['failed','unverified','unavailable'].includes(assets.embeddedLyrics))state='warning';
+   if(done&&music&&i===7&&['failed','unverified'].includes(assets.embeddedLyrics))state='warning';
    const row=el('div','detail-step '+state),dot=el('span','step-dot');if(state==='complete')dot.append(icon('check'));else if(state==='warning')dot.textContent='!';else if(state==='skipped')dot.textContent='–';
    const body=el('div','step-body');body.append(el('strong','',label),el('small','',state==='complete'?'Complete':state==='current'?(phase||'Processing'):state==='warning'?'Optional item unavailable':state==='skipped'?'Not requested':'Waiting'));
    if(state==='current'&&phase.includes('Downloading')){const bar=el('div','track'),fill=el('span');bar.append(fill);if(p.percent>=0)fill.style.width=p.percent+'%';else bar.classList.add('indeterminate');body.append(bar);body.append(el('small','detail-percent',p.percent>=0?p.percent+'%':''));}
    row.append(dot,body);timeline.append(row);
  });root.append(timeline);
- if(active){const metrics=el('div','detail-metrics');for(const [label,value] of [['Speed',p.speed],['Downloaded',p.downloaded],['Time left',p.eta]]){const col=el('div');col.append(el('strong','',value||'—'),el('small','',label));metrics.append(col);}root.append(metrics);}
- if(done&&music){const report=el('div','detail-report');report.append(el('h3','','Saved music extras'));const names={embeddedLyrics:'Embedded lyrics',lrc:'Synced lyrics (.lrc)',txt:'Plain lyrics (.txt)',cover:'Album artwork',jpg:'Separate cover (.jpg)'};Object.entries(names).forEach(([k,label])=>{const v=assets[k];if(v){const r=el('div','report-row');r.append(el('span','',label),el('strong','',v));report.append(r);}});if(assets.lyricsSource)report.append(el('small','','Lyrics source: '+assets.lyricsSource));if(assets.lyricsError)report.append(el('small','',assets.lyricsError));if(!Object.keys(assets).length)report.append(el('p','','No verification report for this older download.'));root.append(report);}
+ if(active||done&&j.summary){const metrics=el('div','detail-metrics');for(const [label,value] of [[done?'Avg. speed':phase.startsWith('Downloading')?'Speed':'Last speed',p.speed],[done?'Final size':'Downloaded',p.downloaded],[done?'Total time':'Time left',p.eta]]){const col=el('div');col.append(el('strong','',value||'—'),el('small','',label));metrics.append(col);}root.append(metrics);}
+ if(done&&music){const report=el('div','detail-report');report.append(el('h3','','Saved music extras'));const names={embeddedLyrics:'Embedded lyrics',lrc:'Synced lyrics (.lrc)',txt:'Plain lyrics (.txt)',cover:'Album artwork',jpg:'Separate cover (.jpg)'};Object.entries(names).forEach(([k,label])=>{const v=assets[k];if(v){const r=el('div','report-row');r.append(el('span','',label),el('strong','',v));report.append(r);}});if(assets.lyricsSource)report.append(el('small','','Lyrics source: '+assets.lyricsSource));if(assets.lyricsError)report.append(el('small','',assets.lyricsError));if(assets.embedError)report.append(el('p','detail-warning',assets.embedError));if(!Object.keys(assets).length)report.append(el('p','','No verification report for this older download.'));root.append(report);}
  if(j.message)root.append(el('p','detail-warning',j.message));
  $('jobAction').textContent=done?'Open file':active||j.state==='queued'?'Cancel download':'Retry download';
  $('jobAction').onclick=()=>{if(done)Mobile.open(j.id);else if(active||j.state==='queued'){if(confirm('Cancel this download?'))Mobile.cancel(j.id);}else Mobile.retry(j.id);};

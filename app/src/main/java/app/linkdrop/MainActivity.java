@@ -194,7 +194,7 @@ public class MainActivity extends Activity {
         catch(Exception e){Transfers.state(this,id,"failed","The saved file was moved or removed. Download it again.");js("refreshJobs()");}
     }
     private void checkUpdates(boolean manual){
-        if(updateChecking)return;
+        if(updateChecking){if(manual)js("updateStatus('Checking for updates…')");return;}
         if(!manual){
             if(!UpdateManager.prefs(this).getBoolean("autoUpdate",true))return;
             long elapsed=System.currentTimeMillis()-UpdateManager.prefs(this).getLong("lastUpdateCheck",0);
@@ -205,7 +205,7 @@ public class MainActivity extends Activity {
             try{JSONObject result=UpdateManager.check(this);offeredUpdate=result;
                 UpdateManager.prefs(this).edit().putLong("lastUpdateCheck",System.currentTimeMillis()).apply();
                 runOnUiThread(()->{updateChecking=false;if(result!=null){js("showUpdate("+result+")");if(!manual)UpdateManager.notifyAvailable(this,result);}else js("noUpdate()");});
-            }catch(Exception ex){runOnUiThread(()->{updateChecking=false;js("updateStatus("+JSONObject.quote("Could not check updates. Try again later.")+")");});}
+            }catch(Exception ex){runOnUiThread(()->{updateChecking=false;offeredUpdate=null;String reason=ex.getMessage();if(reason==null||reason.contains("https://")||reason.length()>180)reason="Connection or release verification failed";js("updateStatus("+JSONObject.quote("Update check failed: "+reason)+")");});}
         });
     }
     public class Bridge {
