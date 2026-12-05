@@ -84,7 +84,7 @@ public class MainActivity extends Activity {
                     try{return new WebResourceResponse(type,name.endsWith("ttf")?null:"utf-8",getAssets().open(name));}
                     catch(IOException ignored){return denied();}
                 }
-                if (!r.isForMainFrame() && url.matches("https://i\\.scdn\\.co/image/[A-Za-z0-9]+")) return null;
+                if (!r.isForMainFrame() && Music.artworkUrl(url)) return null;
                 if (!r.isForMainFrame() && url.matches("https://i\\.ytimg\\.com/vi/[A-Za-z0-9_-]{11}/mqdefault\\.jpg")) return null;
                 return denied();
             }

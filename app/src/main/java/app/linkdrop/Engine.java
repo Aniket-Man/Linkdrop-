@@ -222,21 +222,54 @@ final class Engine {
         }finally{image.recycle();}
         return jpg;
     }
+    private static synchronized File mutagenWheel(Context ctx,File home)throws IOException {
+        File wheel=new File(home,"mutagen-1.47.0.whl");
+        if(wheel.isFile()&&wheel.length()==194391)return wheel;
+        File temp=new File(home,"mutagen.partial");
+        try{
+            try(InputStream in=ctx.getAssets().open("mutagen.whl");OutputStream out=new FileOutputStream(temp)){copy(in,out);}
+            if(temp.length()!=194391)throw new IOException("Invalid metadata runtime");
+            Files.move(temp.toPath(),wheel.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            return wheel;
+        }finally{temp.delete();}
+    }
+    private static File tagMp4(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
+        File home=setup(ctx);task.check();
+        File output=new File(file.getParentFile(),"tagged."+extension(file));
+        File wheel=mutagenWheel(ctx,home);
+        String script=text(ctx.getAssets().open("tag_mp4.py"));
+        String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
+        List<String> cmd=Arrays.asList(nativeDir+"/libpython.so","-u","-c",script,wheel.getPath(),file.getPath(),output.getPath(),artwork==null?"":artwork.getPath(),track.toString());
+        ProcessBuilder pb=new ProcessBuilder(cmd).redirectErrorStream(true);configure(ctx,home,pb);
+        Process p=pb.start();boolean ok=false;
+        try{
+            task.attach(p);
+            try(InputStream in=p.getInputStream()){byte[] b=new byte[4096];while(in.read(b)!=-1)task.check();}
+            int exit=p.waitFor();task.check();
+            if(exit!=0||output.length()==0)throw new IOException("Direct MP4 tagging failed");
+            ok=true;return output;
+        }finally{task.detach(p);p.destroy();if(!ok)output.delete();}
+    }
     static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
         String ext=extension(file);
+        if(ext.equals("m4a")||ext.equals("mp4")){
+            try{return tagMp4(ctx,task,file,artwork,track);}
+            catch(Exception ex){task.check();if(ex instanceof InterruptedException)throw ex;android.util.Log.w("LinkDropAudio","Direct MP4 tagging failed; using FFmpeg fallback");}
+        }
         if(!ext.matches("mp3|m4a|mp4|opus|ogg|flac|webm|aac|wav|mka|alac"))throw new IOException("Unsupported audio container");
         File output=new File(file.getParentFile(),"tagged."+ext);
         boolean ogg=ext.equals("opus")||ext.equals("ogg");
         boolean attached=ext.matches("mp3|m4a|mp4|flac|alac");
         if(artwork!=null&&!ogg&&!attached)throw new IOException("Cover embedding unavailable for this container.");
         List<String> args=new ArrayList<>(Arrays.asList("-i",file.getPath()));
-        if(artwork!=null&&attached)args.addAll(Arrays.asList("-i",artwork.getPath()));
+        if(artwork!=null&&attached)args.addAll(Arrays.asList("-f","image2","-pattern_type","none","-i",artwork.getPath()));
         args.addAll(Arrays.asList("-map","0:a:0","-c:a","copy"));
         if(ext.equals("mp3"))args.addAll(Arrays.asList("-id3v2_version","3"));
         if(artwork!=null&&ogg)args.addAll(Arrays.asList("-metadata:s:a:0","METADATA_BLOCK_PICTURE="+pictureTag(artwork)));
         if(artwork!=null&&attached)args.addAll(Arrays.asList("-map","1:v:0","-c:v","copy","-disposition:v:0","attached_pic","-metadata:s:v:0","title=Album cover","-metadata:s:v:0","comment=Cover (front)"));
         for(String key:Arrays.asList("title","artist","album"))if(!track.optString(key).isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata",key+"="+track.optString(key)));
         if(!track.optString("trackUrl").isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata","comment="+track.optString("trackUrl")));
+        if(ext.equals("m4a")||ext.equals("mp4"))args.addAll(Arrays.asList("-f","mp4"));
         return audioTool(ctx,task,args,output);
     }
     private static String pictureTag(File artwork)throws IOException {

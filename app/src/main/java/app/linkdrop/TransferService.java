@@ -169,7 +169,7 @@ public class TransferService extends Service {
                     (sourceFile,image)->Engine.tagMusic(this,operation,sourceFile,image,track),operation::check);
                 file=tagged.file;
                 if(tagged.fallback)warning+="Saved; song metadata could not be embedded. ";
-                else if(tagged.coverMissing)warning+="Saved; cover artwork could not be embedded. ";
+                else if(tagged.coverMissing)warning+=cover==null?"Saved; Spotify cover artwork unavailable. ":"Saved; cover was retrieved but embedding failed. ";
             }
             String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);

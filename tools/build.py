@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "app/src/main"
 CACHE = ROOT / ".runtime-cache"
 ARTIFACTS = {
+    "mutagen.whl": ("https://files.pythonhosted.org/packages/b0/7a/620f945b96be1f6ee357d211d5bf74ab1b7fe72a9f1525aafbfe3aee6875/mutagen-1.47.0-py3-none-any.whl","edd96f50c5907a9539d8e5bba7245f62c9f520aef333d13392a79a4f70aca719"),
     "library.aar": ("https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar","579b5fb480892b1abc2b218c2089699d52759cc8d7ba256bf876453f0365faef"),
     "ffmpeg.aar": ("https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar","0a87ffa6cf912b0fe76c1a99b9107f543ee2f247935fae2c71f0822eb7bc5f49"),
     "yt-dlp": ("https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp","e8665ed64d6b9172773e812f891fb707a0cb1ee8d9ef4fc1acb00cabee4c5256")
@@ -43,7 +44,7 @@ def main():
     platform = sdk/'platforms'/'android-35'/'android.jar'
     java = Path(os.environ['JAVA_HOME'])/'bin'
     CACHE.mkdir(exist_ok=True)
-    output = options.output or ROOT/'build'/('Linkdrop-1.2.2-'+options.abi+'.apk')
+    output = options.output or ROOT/'build'/('Linkdrop-1.2.3-'+options.abi+'.apk')
     output = output.resolve()
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
@@ -64,6 +65,7 @@ def main():
             apk.write(ROOT/'THIRD-PARTY.md','assets/licenses/THIRD-PARTY.md')
             for license_file in sorted((ROOT/'licenses').glob('*.txt')):
                 apk.write(license_file,'assets/licenses/'+license_file.name)
+            apk.write(fetch('mutagen.whl'),'assets/mutagen.whl',compress_type=zipfile.ZIP_STORED)
             extractor = fetch('yt-dlp')
             with zipfile.ZipFile(extractor) as z:
                 if not any('yt_dlp_ejs/' in name for name in z.namelist()):

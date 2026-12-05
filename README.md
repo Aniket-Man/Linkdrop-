@@ -67,3 +67,7 @@ Android build and device verification remain required.
 ## 1.2.2 music postprocessing hotfix
 
 Audio conversion and metadata embedding are separate stages. FFmpeg tagging uses stream copy with normalized JPEG artwork. If cover embedding fails, retry tags only; if tagging fails, retain the intact audio and display a warning. If conversion fails, save the available source format with an explicit warning instead of claiming the requested quality. Explicit cancellation still stops the job. GitHub Actions now provisions the Android SDK before building. Android runtime and live platform compatibility still require device testing.
+
+## 1.2.3 artwork hotfix
+
+Spotify artwork lookup uses available track-specific image fields, oEmbed and public track-page image metadata; image downloads are restricted to known Spotify CDN HTTPS paths. M4A/MP4 cover tagging uses Mutagen 1.47.0 to write standard covr atoms without transcoding audio, with FFmpeg as fallback. Missing artwork and failed embedding now have distinct messages. An integration test checks actual cover bytes, metadata and identical encoded audio. No UI redesign. On-device Spotify compatibility remains to be checked.
