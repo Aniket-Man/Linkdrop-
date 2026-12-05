@@ -103,3 +103,6 @@ Dedicated Updates tab and header shortcut replace help-sheet access. New-version
 
 ## v1.2.9
 Download cards and detail headers now distinguish YouTube (landscape 16:9, including audio-only downloads) from Spotify (square artwork). New YouTube downloads retain the actual channel name; older records without channel metadata continue to work. Long titles are clamped in the detail header and can be expanded without losing progress. No changes to extraction, merging, lyrics or signing. Regression coverage includes multiple mobile widths, both media types, existing downloads and the updater.
+
+## v1.3.0
+Spotify playlist quality and extras controls precede Download all and individual track cards. Each available track artwork is displayed independently; missing artwork is retrieved alongside audio matching and published to the active job and persisted download record when found. The existing bounded on-disk artwork cache is reused. Unknown covers remain placeholders until retrieved; no playlist-wide artwork lookup blocks downloads. Individual track enqueue keeps the playlist open. Existing download and signing logic is retained.

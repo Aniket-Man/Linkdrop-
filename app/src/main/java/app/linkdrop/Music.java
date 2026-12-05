@@ -47,6 +47,7 @@ final class Music {
         if(title.isEmpty()||artist.isEmpty())return null;
         long ms=e.optLong("duration",e.optLong("durationMs",0));
         String uri=e.optString("uri",""),trackUrl=uri.matches("spotify:track:[A-Za-z0-9]{22}")?"https://open.spotify.com/track/"+uri.substring(14):"";
+        if(trackUrl.isEmpty()&&e.optString("id").matches("[A-Za-z0-9]{22}"))trackUrl="https://open.spotify.com/track/"+e.optString("id");
         String album=e.optString("albumName","");
         if(album.isEmpty())for(String k:Arrays.asList("album","albumOfTrack")){
             JSONObject a=e.optJSONObject(k);if(a!=null&&!a.optString("name","").isEmpty()){album=a.optString("name");break;}
@@ -219,7 +220,7 @@ final class Music {
         return "";
     }
     static String entityArtwork(JSONObject e){
-        for(String k:Arrays.asList("coverArt","visualIdentity","images","image")){
+        for(String k:Arrays.asList("coverArt","visualIdentity","images","image","artwork","albumCover")){
             String u=imageNode(e.opt(k),0);if(!u.isEmpty())return u;
         }
         for(String k:Arrays.asList("album","albumOfTrack")){
@@ -278,21 +279,26 @@ final class Music {
         }
         return null;
     }
-    static File cover(Context ctx,JSONObject track,File folder,Engine.Task task)throws Exception{
+    private static File publishCover(Context ctx,String art,File folder,Engine.Task task,java.util.function.Consumer<String> found)throws Exception{
+        File file=ArtworkCache.copyForJob(ctx,art,folder,task);
+        if(file!=null){task.check();found.accept(art);}
+        return file;
+    }
+    static File cover(Context ctx,JSONObject track,File folder,Engine.Task task,java.util.function.Consumer<String> found)throws Exception{
         LinkedHashSet<String> tried=new LinkedHashSet<>();
         String url=track.optString("trackUrl"),art=track.optString("artwork");
-        if(artworkUrl(art)){tried.add(art);File f=ArtworkCache.copyForJob(ctx,art,folder,task);if(f!=null)return f;}
+        if(artworkUrl(art)){tried.add(art);File f=publishCover(ctx,art,folder,task,found);if(f!=null)return f;}
         if(!url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}"))return null;
         try{
             JSONObject e=entity(get("https://open.spotify.com/embed"+URI.create(url).getPath(),task));
             art=entityArtwork(e);
-            if(artworkUrl(art)&&tried.add(art)){File f=ArtworkCache.copyForJob(ctx,art,folder,task);if(f!=null)return f;}
+            if(artworkUrl(art)&&tried.add(art)){File f=publishCover(ctx,art,folder,task,found);if(f!=null)return f;}
         }catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
         art=pageArtwork(url,task);
-        if(artworkUrl(art)&&tried.add(art)){File f=ArtworkCache.copyForJob(ctx,art,folder,task);if(f!=null)return f;}
+        if(artworkUrl(art)&&tried.add(art)){File f=publishCover(ctx,art,folder,task,found);if(f!=null)return f;}
         // Public API fallback comes after known artwork and both public webpages.
         art=oembedArtwork(url,task);
-        if(artworkUrl(art)&&tried.add(art))return ArtworkCache.copyForJob(ctx,art,folder,task);
+        if(artworkUrl(art)&&tried.add(art))return publishCover(ctx,art,folder,task,found);
         return null;
     }
     /** Use the known artist and title, then compare candidate metadata. Do not guess if uncertain. */

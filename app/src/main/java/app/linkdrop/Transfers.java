@@ -101,6 +101,15 @@ final class Transfers {
     static synchronized void summary(Context ctx,String id,JSONObject summary){
         JSONObject j=get(id);if(j!=null){put(j,"summary",summary);save(ctx);}
     }
+    static synchronized void artwork(Context ctx,String id,String url){
+        if(!Music.artworkUrl(url))return;
+        JSONObject job=get(id);if(job==null||!"active".equals(job.optString("state")))return;
+        JSONObject option=job.optJSONObject("option");
+        if(option==null||!"music".equals(option.optString("mode")))return;
+        JSONObject track=option.optJSONObject("track");if(track==null)return;
+        if(url.equals(job.optString("thumbnail"))&&url.equals(track.optString("artwork")))return;
+        put(job,"thumbnail",url);put(track,"artwork",url);save(ctx);
+    }
     static synchronized void assets(Context ctx,String id,JSONObject report){
         JSONObject j=get(id);if(j==null)return;put(j,"assets",report);save(ctx);
     }

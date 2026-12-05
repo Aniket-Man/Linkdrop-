@@ -24,7 +24,7 @@ const jobs=[
    const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.addInitScript(initial=>{
-    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.2.9',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
+    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.3.0',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
    },jobs);
    // Deterministic landscape and square image fixtures; never fetch external artwork during tests.
    await page.route('https://i.ytimg.com/**',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#416747"/><rect x="4" y="4" width="312" height="172" fill="none" stroke="#d8f78a" stroke-width="5"/><path d="M135 55L195 90L135 125Z" fill="#d8f78a"/></svg>'}));
@@ -40,11 +40,19 @@ const jobs=[
    await assertRatio(page.locator('#allList [data-job="b"] .youtube-art'),16/9);
    await assertRatio(page.locator('#allList [data-job="d"] .youtube-art'),16/9);
    assert.equal(await row.locator('.job-source').textContent(),'Spotify · Test Artist');
+   // A newly discovered cover must update an existing row without replacing the progress bar.
+   await page.evaluate(()=>{window.testJobs[0].thumbnail='';refreshJobs();});
+   assert.equal(await row.locator('.job-cover').count(),0);
+   await row.locator('.track').evaluate(n=>n.dataset.identity='preserved');
    await row.locator('.track').click();
    await page.locator('#jobOverlay').waitFor({state:'visible'});
    assert(await page.locator('#jobOverlay .job-sheet').evaluate(n=>n.getBoundingClientRect().height>=innerHeight-2));
    assert.equal(await page.locator('.detail-step.current strong').textContent(),'Downloading audio');
    await assertRatio(page.locator('.detail-media .spotify-art'),1);
+   await page.evaluate(()=>{window.testJobs[0].thumbnail='https://i.scdn.co/image/test-cover';refreshJobs();});
+   assert.equal(await page.locator('.detail-media .job-cover').getAttribute('src'),'https://i.scdn.co/image/test-cover');
+   assert.equal(await row.locator('.job-cover').getAttribute('src'),'https://i.scdn.co/image/test-cover');
+   assert.equal(await row.locator('.track').getAttribute('data-identity'),'preserved');
    assert.equal(await page.locator('.detail-creator').textContent(),'Test Artist');
    assert.equal(await page.locator('.detail-source').textContent(),'Spotify · FLAC (conversion)');
    await page.evaluate(()=>{window.testJobs[0].progress.percent=75;refreshJobs();});
@@ -88,20 +96,31 @@ const jobs=[
    assert((await page.locator('#applyQuality').textContent()).includes('256 kbps'));
    await page.locator('#applyQuality').click();
    assert(await page.locator('#qualityOverlay').isHidden());
+   await page.evaluate(()=>{window.calls=[];Mobile.download=(...args)=>window.calls.push(args);showMedia({title:'Example Spotify playlist',channel:'2 tracks listed (may be partial)',thumbnail:'',video:[],audio:[{mode:'music',label:'First song',detail:'First artist',track:{artwork:'https://i.scdn.co/image/test-cover'}},{mode:'music',label:'Second song',detail:'Second artist',track:{}},{mode:'batch',label:'Download all 2 listed tracks'}],musicQualities:['original','flac']});});
+   assert.equal(await page.locator('#playlistDownloadAll').textContent(),'Download all 2 tracks');
+   assert(await page.locator('#playlistDownloadAll').evaluate(n=>n.getBoundingClientRect().bottom<document.querySelector('.playlist-tracks').getBoundingClientRect().top));
+   assert.equal(await page.locator('.playlist-track').count(),2);assert.equal(await page.locator('.playlist-track .job-cover').count(),1);
+   assert(await page.locator('#download').isHidden());
+   if(width===390)await page.screenshot({path:'build/ui-preview/spotify-playlist.png',fullPage:true});
+   await page.locator('.playlist-single').first().click();
+   assert.equal(await page.evaluate(()=>window.calls[0][1]),0);
+   await page.evaluate(()=>enqueued());assert(await page.locator('#playlistDownloadAll').isVisible());
+   await page.locator('#playlistDownloadAll').click();assert.equal(await page.evaluate(()=>window.calls[1][1]),2);
+   await page.evaluate(()=>enqueued());
    await page.locator('#navUpdates').click();
-   assert(await page.locator('#updates').isVisible());assert.equal(await page.locator('#installedVersion').textContent(),'v1.2.9');
+   assert(await page.locator('#updates').isVisible());assert.equal(await page.locator('#installedVersion').textContent(),'v1.3.0');
    assert(await page.locator('#channelStable').getAttribute('aria-checked')==='true');
    await page.locator('#channelBeta').click();assert(await page.locator('#channelBeta').getAttribute('aria-checked')==='true');
    await page.evaluate(()=>noUpdate());await page.locator('#channelStable').click();await page.evaluate(()=>noUpdate());
    if(width===390)await page.screenshot({path:'build/ui-preview/updates-page.png',fullPage:true});
    await page.locator('#navLink').click();
-   await page.evaluate(()=>{showUpdate({versionCode:15,versionName:'1.3.0',size:51000000,notes:'New dedicated updates section\nImproved reliability'},true,false);});
+   await page.evaluate(()=>{showUpdate({versionCode:16,versionName:'1.3.1',size:51000000,notes:'New dedicated updates section\nImproved reliability'},true,false);});
    assert(await page.locator('#updatePrompt').isHidden()); // existing active jobs
    await page.evaluate(()=>{window.testJobs.forEach(j=>j.state='done');refreshJobs();reset();maybeUpdatePopup();});
    await page.locator('#updatePrompt').waitFor({state:'visible'});
    if(width===390)await page.screenshot({path:'build/ui-preview/automatic-update.png'});
    await page.locator('#promptLater').click();assert(await page.locator('#navUpdateDot').isVisible());
-   await page.evaluate(()=>{showUpdate({versionCode:15,versionName:'1.3.0',size:51000000,notes:'Test'},true,false);});
+   await page.evaluate(()=>{showUpdate({versionCode:16,versionName:'1.3.1',size:51000000,notes:'Test'},true,false);});
    assert(await page.locator('#updatePrompt').isHidden());
    await page.locator('#quickUpdates').click();await page.locator('#getUpdate').click();
    await page.evaluate(()=>{updateProgress(1000000,51000000);updateProgress(15000000,51000000);});

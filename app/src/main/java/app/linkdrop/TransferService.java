@@ -138,12 +138,18 @@ public class TransferService extends Service {
             boolean music="music".equals(o.optString("mode"));
             final JSONObject track=music?new JSONObject(o.getJSONObject("track").toString()):null;
             if(music){extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
+                // Start artwork retrieval alongside audio matching, not after it.
+                // Display artwork is independent of the user's embedding preference.
+                final boolean saveArtwork=extras.optBoolean("cover",true)||extras.optBoolean("jpg",false);
+                if(saveArtwork||!Music.artworkUrl(track.optString("artwork"))){
+                    final JSONObject artworkTrack=new JSONObject(track.toString());
+                    coverFuture=metadata.submit(()->{
+                        File image=Music.cover(this,artworkTrack,folder,operation,url->Transfers.artwork(this,id,url));
+                        return saveArtwork?Engine.normalizeCover(image):image;
+                    });
+                }
                 update(id,title,"Finding matching audio",-1,true);
                 source=Music.resolve(this,operation,track);
-                if(extras.optBoolean("cover",true)||extras.optBoolean("jpg",false)){
-                    final JSONObject artworkTrack=new JSONObject(track.toString());
-                    coverFuture=metadata.submit(()->Engine.normalizeCover(Music.cover(this,artworkTrack,folder,operation)));
-                }
                 args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));
             }
             final boolean video="video".equals(o.optString("mode"));
