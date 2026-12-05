@@ -25,7 +25,7 @@ final class Engine {
                 process.destroyForcibly();
             }
         }
-        synchronized void check() throws InterruptedException { if (canceled) throw new InterruptedException(); }
+        synchronized void check() throws InterruptedException { if (canceled||Thread.currentThread().isInterrupted()) throw new InterruptedException(); }
     }
 
     private static final String VERSION = "engine-2026.11.23-r2";
@@ -250,9 +250,17 @@ final class Engine {
             ok=true;return output;
         }finally{task.detach(p);p.destroy();if(!ok)output.delete();}
     }
+    static String localLyrics(Context ctx,Task task,File file)throws Exception{
+        File home=setup(ctx);File wheel=mutagenWheel(ctx,home);
+        String script=text(ctx.getAssets().open("read_lyrics.py"));
+        ProcessBuilder pb=new ProcessBuilder(ctx.getApplicationInfo().nativeLibraryDir+"/libpython.so","-u","-c",script,wheel.getPath(),file.getPath()).redirectErrorStream(true);
+        configure(ctx,home,pb);Process process=pb.start();
+        try{task.attach(process);String result;try(InputStream in=process.getInputStream()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){task.check();if(bytes.size()+n>100000)throw new IOException("Lyrics too large");bytes.write(b,0,n);}result=bytes.toString("UTF-8");}int status=process.waitFor();task.check();return status==0?new JSONObject(result).optString("plain"):"";}
+        finally{task.detach(process);process.destroyForcibly();}
+    }
     static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
         String ext=extension(file);
-        if(ext.equals("m4a")||ext.equals("mp4")){
+        if(ext.matches("m4a|mp4|mp3|flac|opus|ogg")){
             try{return tagMp4(ctx,task,file,artwork,track);}
             catch(Exception ex){task.check();if(ex instanceof InterruptedException)throw ex;android.util.Log.w("LinkDropAudio","Direct MP4 tagging failed; using FFmpeg fallback");}
         }
@@ -267,7 +275,7 @@ final class Engine {
         if(ext.equals("mp3"))args.addAll(Arrays.asList("-id3v2_version","3"));
         if(artwork!=null&&ogg)args.addAll(Arrays.asList("-metadata:s:a:0","METADATA_BLOCK_PICTURE="+pictureTag(artwork)));
         if(artwork!=null&&attached)args.addAll(Arrays.asList("-map","1:v:0","-c:v","copy","-disposition:v:0","attached_pic","-metadata:s:v:0","title=Album cover","-metadata:s:v:0","comment=Cover (front)"));
-        for(String key:Arrays.asList("title","artist","album"))if(!track.optString(key).isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata",key+"="+track.optString(key)));
+        for(String key:Arrays.asList("title","artist","album","lyrics"))if(!track.optString(key).isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata",key+"="+track.optString(key)));
         if(!track.optString("trackUrl").isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata","comment="+track.optString("trackUrl")));
         if(ext.equals("m4a")||ext.equals("mp4"))args.addAll(Arrays.asList("-f","mp4"));
         return audioTool(ctx,task,args,output);

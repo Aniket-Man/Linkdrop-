@@ -62,10 +62,10 @@ final class Transfers {
         for (int i=0;i<rows.length();i++) {JSONObject j=rows.optJSONObject(i); if(j.optString("id").equals(id)) return j;}
         return null;
     }
-    static synchronized JSONObject claim(Context ctx) {
+    static synchronized JSONObject claim(Context ctx,java.util.Set<String> excluded) {
         for (int i=0;i<rows.length();i++) {
             JSONObject j=rows.optJSONObject(i);
-            if (j.optString("state").equals("queued")) {
+            if (j.optString("state").equals("queued")&&!excluded.contains(j.optString("id"))) {
                 put(j,"state","active"); save(ctx); progress(j.optString("id"),-1,"Preparing","","",""); return j;
             }
         }

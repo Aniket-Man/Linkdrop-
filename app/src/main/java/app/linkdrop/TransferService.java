@@ -66,7 +66,7 @@ public class TransferService extends Service {
     private synchronized void schedule(){
         if(stopping)return;
         while(active.size()<slots()){
-            JSONObject j=Transfers.claim(this);if(j==null)break;
+            JSONObject j=Transfers.claim(this,active.keySet());if(j==null)break;
             String id=j.optString("id");Engine.Task operation=new Engine.Task();active.put(id,operation);
             worker.submit(()->{try{runJob(j,operation);}finally{main.post(()->{synchronized(this){active.remove(id);schedule();}});}});
         }
@@ -100,6 +100,7 @@ public class TransferService extends Service {
         String id=j.optString("id"),title=j.optString("title");
         File folder=new File(new File(getCacheDir(),"jobs"),id);
         Uri pending=null; String warning=""; boolean originalFallback=false;
+        Future<File> coverFuture=null; File savedCover=null; JSONObject lyrics=null; JSONObject extras=null;
         try {
             if (!folder.mkdirs()&&!folder.isDirectory()) throw new IOException("Could not create temporary download folder.");
             if(folder.getUsableSpace()<32L*1024*1024)throw new IOException("Not enough free storage to start download.");
@@ -112,7 +113,12 @@ public class TransferService extends Service {
             if(o.getString("mode").equals("extract")) args.add("-x");
             String source=j.getString("url");
             boolean music="music".equals(o.optString("mode"));
-            if(music){source=Music.resolve(this,operation,o.getJSONObject("track"));args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));}
+            if(music){
+                JSONObject track=o.getJSONObject("track");extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
+                source=Music.resolve(this,operation,track);
+                if(extras.optBoolean("cover",true)||extras.optBoolean("jpg",false))coverFuture=metadata.submit(()->Engine.normalizeCover(Music.cover(track,folder,operation)));
+                args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));
+            }
             int fragments=Math.max(1,fragmentWorkers()/slots());
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
@@ -154,15 +160,21 @@ public class TransferService extends Service {
                 file=converted.file;originalFallback=converted.fallback;
                 if(originalFallback)warning="Requested conversion unavailable; saved downloaded audio in its available format. ";
                 update(id,title,"Adding song information",-1,true);
-                File art=null;
-                try{art=Engine.normalizeCover(Music.cover(track,folder,operation));}
-                catch(Exception e){operation.check();}
-                final File cover=art;
+                if(extras.optBoolean("lyrics",true)||extras.optBoolean("lrc",true)||extras.optBoolean("txt",false)){
+                    update(id,title,"Finding lyrics",-1,true);
+                    try{lyrics=Lyrics.lookup(this,operation,file,track);}catch(Exception ex){operation.check();}
+                    if(lyrics==null)warning+="Lyrics unavailable. ";
+                    else if(extras.optBoolean("lyrics",true)&&!lyrics.optString("plain").isEmpty())track.put("lyrics",lyrics.optString("plain"));
+                }
+                if(coverFuture!=null)try{savedCover=coverFuture.get(35,TimeUnit.SECONDS);}catch(Exception ex){operation.check();coverFuture.cancel(true);}
+                final File cover=extras.optBoolean("cover",true)?savedCover:null;
+                update(id,title,"Adding cover and lyrics",-1,true);
                 MusicFinalize.Result tagged=MusicFinalize.tag(file,cover,
                     (sourceFile,image)->Engine.tagMusic(this,operation,sourceFile,image,track),operation::check);
                 file=tagged.file;
-                if(tagged.fallback)warning+="Saved; song metadata could not be embedded. ";
-                else if(tagged.coverMissing)warning+=cover==null?"Saved; Spotify cover artwork unavailable. ":"Saved; cover was retrieved but embedding failed. ";
+                if(tagged.fallback)warning+="Song metadata could not be embedded. ";
+                else if(extras.optBoolean("cover",true)&&tagged.coverMissing)warning+=cover==null?"Spotify cover artwork unavailable. ":"Cover was retrieved but embedding failed. ";
+                if(track.has("lyrics")&&!file.getName().startsWith("tagged."))warning+="Lyrics were not embedded. ";
             }
             String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
@@ -173,7 +185,8 @@ public class TransferService extends Service {
             if(safe.isEmpty()) safe="YouTube";
             if(safe.length()>90) safe=safe.substring(0,safe.offsetByCodePoints(0,Math.min(75,safe.codePointCount(0,safe.length()))));
             ContentValues values=new ContentValues();
-            values.put(MediaStore.Downloads.DISPLAY_NAME,safe+" ("+(originalFallback?"Source audio":o.getString("label").replace(" · "," "))+")."+ext);
+            String stem=safe+" ("+(originalFallback?"Source audio":o.getString("label").replace(" · "," "))+")";
+            values.put(MediaStore.Downloads.DISPLAY_NAME,stem+"."+ext);
             values.put(MediaStore.Downloads.MIME_TYPE,mime);
             values.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Linkdrop");
             values.put(MediaStore.Downloads.IS_PENDING,1);
@@ -189,20 +202,42 @@ public class TransferService extends Service {
             synchronized(this) {
                 operation.check(); values.clear(); values.put(MediaStore.Downloads.IS_PENDING,0);
                 if(getContentResolver().update(pending,values,null,null)!=1) throw new IOException("Could not publish the download.");
+                String actualName=stem;
+                try(android.database.Cursor cursor=getContentResolver().query(pending,new String[]{MediaStore.Downloads.DISPLAY_NAME},null,null,null)){
+                    if(cursor!=null&&cursor.moveToFirst()){String name=cursor.getString(0);int dot=name.lastIndexOf('.');if(dot>0)actualName=name.substring(0,dot);}
+                }catch(Exception ignored){}
                 pending=null; Transfers.state(this,id,"done",warning.trim());
+                stem=actualName;
+            }
+            // Audio is committed first; optional assets can fail without deleting it.
+            if(music&&extras!=null){
+                try{
+                    if(lyrics!=null&&extras.optBoolean("lrc",true)&&!lyrics.optString("synced").isEmpty())saveAsset(stem+".lrc","text/plain",lyrics.optString("synced").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    if(lyrics!=null&&extras.optBoolean("txt",false)&&!lyrics.optString("plain").isEmpty())saveAsset(stem+".txt","text/plain",lyrics.optString("plain").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    if(savedCover!=null&&extras.optBoolean("jpg",false))saveAsset(stem+".jpg","image/jpeg",java.nio.file.Files.readAllBytes(savedCover.toPath()));
+                }catch(Exception ex){Transfers.state(this,id,"done",(warning+"Optional file could not be saved.").trim());}
             }
         } catch(Exception e) {
             if(FragmentPolicy.backOff(e.getMessage()))conservativeUntil=SystemClock.elapsedRealtime()+120_000L;
             synchronized(this) {
-                if(!"canceled".equals(j.optString("state"))) Transfers.state(this,id,stopping?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":(e.getMessage()==null?"Download interrupted. Try again.":e.getMessage()));
+                if("active".equals(j.optString("state"))) Transfers.state(this,id,stopping?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":(e.getMessage()==null?"Download interrupted. Try again.":e.getMessage()));
             }
         } finally {
             if(pending!=null) {
                 try {getContentResolver().delete(pending,null,null);} catch(Exception ignored) {}
                 Transfers.uri(this,id,null);
             }
+            if(coverFuture!=null&&!coverFuture.isDone())coverFuture.cancel(true);
             Engine.remove(folder);
         }
+    }
+    private void saveAsset(String name,String mime,byte[] bytes)throws IOException{
+        ContentValues v=new ContentValues();v.put(MediaStore.Downloads.DISPLAY_NAME,name);v.put(MediaStore.Downloads.MIME_TYPE,mime);v.put(MediaStore.Downloads.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/Linkdrop");v.put(MediaStore.Downloads.IS_PENDING,1);
+        Uri uri=getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);if(uri==null)throw new IOException("Cannot create optional file");
+        boolean saved=false;
+        try{try(OutputStream out=getContentResolver().openOutputStream(uri)){if(out==null)throw new IOException("Cannot write optional file");out.write(bytes);}
+            v.clear();v.put(MediaStore.Downloads.IS_PENDING,0);saved=getContentResolver().update(uri,v,null,null)==1;if(!saved)throw new IOException("Cannot publish optional file");
+        }finally{if(!saved)getContentResolver().delete(uri,null,null);}
     }
     private synchronized void stopTasks(){stopping=true;for(Engine.Task t:active.values())t.cancel();}
     @Override public void onTimeout(int startId,int fgsType) {stopTasks();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}

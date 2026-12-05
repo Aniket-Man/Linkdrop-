@@ -145,7 +145,7 @@ final class Music {
             options.put(Video.obj("selector","bestaudio/best","mode","music","label",t.getString("title"),"detail",t.getString("artist"),"ext","","bytes",0,"track",t));
         }
         if(options.length()>1)options.put(Video.obj("mode","batch","label","Download all "+options.length()+" listed tracks","detail","Queued individually","ext","","bytes",0));
-        return Video.obj("url",url,"title",title,"channel",single?tracks.getJSONObject(0).getString("artist"):tracks.length()+" tracks listed (may be partial)","duration",single?tracks.getJSONObject(0).optLong("duration"):0,"thumbnail",artwork,"video",new JSONArray(),"audio",options,"musicQualities",new JSONArray(Arrays.asList(AudioQuality.IDS)));
+        return Video.obj("url",url,"title",title,"channel",single?tracks.getJSONObject(0).getString("artist"):tracks.length()+" tracks listed (may be partial)","duration",single?tracks.getJSONObject(0).optLong("duration"):0,"thumbnail",artwork,"album",single?tracks.getJSONObject(0).optString("album"):"","video",new JSONArray(),"audio",options,"musicQualities",new JSONArray(Arrays.asList(AudioQuality.IDS)));
     }
     // Rate-limited enrichment only when duration is missing; never substitute a different song.
     private static long lastApple,lastMB;
