@@ -16,7 +16,7 @@ public class TransferService extends Service {
     private final ExecutorService worker=Executors.newFixedThreadPool(5);
     private final ExecutorService metadata=Executors.newFixedThreadPool(3);
     private final Map<String,Engine.Task> active=new LinkedHashMap<>();
-    private boolean stopping;
+    private volatile boolean stopping;
     private final Handler main=new Handler(Looper.getMainLooper());
     private static final int NOTIFY=51;
     private static final String CHANNEL="transfers";
@@ -116,7 +116,10 @@ public class TransferService extends Service {
             final JSONObject track=music?new JSONObject(o.getJSONObject("track").toString()):null;
             if(music){extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
                 source=Music.resolve(this,operation,track);
-                if(extras.optBoolean("cover",true)||extras.optBoolean("jpg",false))coverFuture=metadata.submit(()->Engine.normalizeCover(Music.cover(this,track,folder,operation)));
+                if(extras.optBoolean("cover",true)||extras.optBoolean("jpg",false)){
+                    final JSONObject artworkTrack=new JSONObject(track.toString());
+                    coverFuture=metadata.submit(()->Engine.normalizeCover(Music.cover(this,artworkTrack,folder,operation)));
+                }
                 args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));
             }
             int fragments=Math.max(1,fragmentWorkers()/slots());
@@ -146,7 +149,20 @@ public class TransferService extends Service {
                     update(id,title,"Refreshing formats",-1,true);
                 }finally{info.delete();}
             }
-            if(!completed){args.add("--");args.add(source);Engine.run(this,operation,args,listener);}
+            if(!completed){
+                args.add("--");args.add(source);
+                for(int attempt=0;;attempt++){
+                    try{Engine.run(this,operation,args,listener);break;}
+                    catch(IOException ex){
+                        operation.check();
+                        // Network-only retries. Never retry auth, verification, 403 or service limits automatically.
+                        if(attempt>=2||ex.getMessage()==null||!ex.getMessage().contains("LD-NETWORK"))throw ex;
+                        update(id,title,"Connection interrupted; retrying",-1,true);
+                        long wait=2000L<<attempt;
+                        for(long delay=0;delay<wait;delay+=250){operation.check();Thread.sleep(250);}
+                    }
+                }
+            }
             operation.check();
             File[] outputs=folder.listFiles(f -> f.isFile()&&f.getName().matches("media\\.[A-Za-z0-9]{1,8}")&&f.length()>0);
             if (outputs==null||outputs.length!=1) throw new IOException("The media file could not be finalized.");

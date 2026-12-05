@@ -122,7 +122,7 @@ final class Engine {
         String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
         List<String> result=new ArrayList<>(Arrays.asList(
               "--ignore-config","--no-playlist","--cache-dir",new File(home,"yt-dlp-cache").toString(),
-              "--color","never","--socket-timeout","20",
+              "--color","never","--socket-timeout","20","--retries","2","--fragment-retries","2",
               "--extractor-retries","1","--no-js-runtimes","--js-runtimes","quickjs:"+nativeDir+"/libqjs.so",
               "--ffmpeg-location",new File(home,"bin").toString()));
         result.addAll(args);return result;
