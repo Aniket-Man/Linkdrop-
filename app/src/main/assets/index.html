@@ -6,7 +6,7 @@
 <title>Linkdrop</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script><script src="status.js" defer></script><script src="social.js" defer></script>
 </head>
 <body>
-<header class="mast"><div class="mast-inner"><div class="wordmark"><span class="brandmark" data-icon="drop"></span>Linkdrop<span class="brand-dot" aria-hidden="true">.</span></div><div class="mast-actions"><button class="iconbtn" id="quickUpdates" aria-label="App updates"><i data-icon="refresh"></i><span class="update-dot" id="quickUpdateDot" hidden></span></button><button class="iconbtn" id="help" aria-label="How to use Linkdrop" data-icon="help"></button></div></div></header>
+<header class="mast"><div class="mast-inner"><div class="wordmark"><img class="brandmark" src="brands/linkdrop.png" alt="">Linkdrop<span class="brand-dot" aria-hidden="true">.</span></div><div class="mast-actions"><button class="iconbtn" id="quickUpdates" aria-label="App updates"><i data-icon="refresh"></i><span class="update-dot" id="quickUpdateDot" hidden></span></button><button class="iconbtn" id="help" aria-label="How to use Linkdrop" data-icon="help"></button></div></div></header>
 <main>
 <section id="capture">
 <div id="intro" class="hero">
@@ -23,7 +23,7 @@
 <div id="loading" class="feedback" hidden><span class="spinner"></span><h2>Finding formats…</h2><p>Checking available media.</p></div>
 <div id="error" class="feedback" role="alert" hidden><span class="tile warning" data-icon="info"></span><h2>Couldn’t load formats</h2><p id="errText"></p><button class="smallbtn" id="tryLookup">Try again</button></div>
 <div id="socialResult" hidden></div><div id="result" hidden>
-<div class="media-card"><div class="thumb"><span data-icon="video"></span><img id="thumb" alt="" hidden></div><div><h1 id="videoTitle"></h1><p id="metadata"></p></div></div>
+<img id="sourceBrand" class="source-brand" alt="" hidden><div class="media-card"><div class="thumb"><span data-icon="video"></span><img id="thumb" alt="" hidden></div><div><h1 id="videoTitle"></h1><p id="metadata"></p></div></div>
 <div class="sectionhead"><h2>Choose a format</h2></div>
 <div class="switch" role="group" aria-label="Download type"><button id="videoMode" aria-pressed="true"><i data-icon="video"></i>Video</button><button id="audioMode" aria-pressed="false"><i data-icon="audio"></i>Audio</button></div>
 <div class="formathead"><h3>Available quality</h3><span id="count"></span></div>

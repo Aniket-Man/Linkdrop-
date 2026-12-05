@@ -21,7 +21,8 @@ final class Social {
     }
     private static final LinkedHashMap<String,Post> cache=new LinkedHashMap<>(16,.75f,true);
     private static final LinkedHashMap<String,String> thumbs=new LinkedHashMap<>(64,.75f,true);
-    private static final Map<String,Object> locks=new HashMap<>();
+    private static final Object[] locks=new Object[16];
+    static{for(int i=0;i<locks.length;i++)locks[i]=new Object();}
     static String key(String s)throws Exception{byte[] d=MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));StringBuilder b=new StringBuilder();for(byte x:d)b.append(String.format(Locale.ROOT,"%02x",x&255));return b.toString();}
     static String clean(String s,int max){return s==null?"":s.substring(0,Math.min(max,s.length())).trim();}
     static String safeError(String raw){
@@ -56,7 +57,7 @@ final class Social {
     }
     private static Post get(Context ctx,Engine.Task task,String url,boolean refresh)throws Exception{
         if(!SocialUrl.supported(url)||!url.equals(SocialUrl.normalize(url)))throw new IOException("Invalid social post link.");
-        Object lock;synchronized(locks){lock=locks.computeIfAbsent(url,k->new Object());}
+        Object lock=locks[(url.hashCode()&Integer.MAX_VALUE)%locks.length];
         synchronized(lock){
             task.check();synchronized(cache){Post old=cache.get(url);if(!refresh&&old!=null&&SystemClock.elapsedRealtime()-old.at<TTL)return old;}
             Post p=parse(Engine.gallery(ctx,task,url));synchronized(cache){cache.put(url,p);while(cache.size()>20)cache.remove(cache.keySet().iterator().next());}
@@ -65,9 +66,25 @@ final class Social {
     }
     static String thumb(String url)throws Exception{if(!SocialUrl.cdn(url))return "";String id=key(url);synchronized(thumbs){thumbs.put(id,url);while(thumbs.size()>300)thumbs.remove(thumbs.keySet().iterator().next());}return "social-thumb/"+id;}
     static JSONObject inspect(Context ctx,Engine.Task task,String url)throws Exception{
-        Post p=get(ctx,task,url,false);JSONArray list=new JSONArray();String platform=SocialUrl.platform(url);String title=p.caption.isEmpty()?(platform.equals("instagram")?"Instagram post":"X post"):clean(p.caption,100);
+        if(url.contains("instagram.com/reel/")||url.contains("instagram.com/tv/")){
+            try{return videoFormats(ctx,task,url);}catch(Exception e){task.check();String m=e.getMessage();if(m!=null&&(m.contains("LD-RATE")||m.contains("LD-AUTH")||m.contains("LD-VERIFY")||m.contains("LD-HTTP")||m.contains("LD-ACCESS")))throw new IOException(m.replace("YouTube","Instagram"));}
+        }
+        Post p;
+        try{p=get(ctx,task,url,false);}catch(IOException e){
+            task.check();String m=e.getMessage();if(m==null||!m.contains("LD-SOCIAL"))throw e;
+            return videoFormats(ctx,task,url);
+        }
+JSONArray list=new JSONArray();String platform=SocialUrl.platform(url);String title=p.caption.isEmpty()?(platform.equals("instagram")?"Instagram post":"X post"):clean(p.caption,100);
         for(Entry e:p.entries)list.put(Video.obj("key",e.key,"index",e.index,"kind",e.kind,"ext",e.ext,"bytes",e.bytes,"thumbnail",thumb(e.thumb),"label",(e.kind.equals("photo")?"Photo":e.kind.equals("animated")?"Animated media":"Video")+" "+(e.index+1)));
         return Video.obj("url",url,"title",title,"channel",p.author,"description",p.caption,"platform",platform,"socialItems",list,"thumbnail",list.getJSONObject(0).optString("thumbnail"),"video",new JSONArray(),"audio",new JSONArray());
+    }
+    private static JSONObject videoFormats(Context ctx,Engine.Task task,String url)throws Exception{
+        try{
+            String raw=Engine.lookup(ctx,task,Arrays.asList("--dump-single-json","--skip-download","--",url));
+            JSONObject info=new JSONObject(raw);if(info.has("entries"))throw new IOException("Multiple video results require the original-media adapter. (LD-SOCIAL)");
+            JSONObject result=Video.choices(info,url);String platform=SocialUrl.platform(url);
+            result.put("platform",platform);result.put("description",clean(info.optString("description"),4000));Engine.rememberInfo(url,raw);return result;
+        }catch(Exception e){task.check();String message=e.getMessage();if(message!=null&&message.matches("(?s).*\\(LD-[A-Z]+\\).*"))throw new IOException(message.replace("YouTube",SocialUrl.platform(url).equals("instagram")?"Instagram":"X"));throw new IOException("No accessible video formats were returned. (LD-SOCIAL)");}
     }
     static JSONObject option(JSONObject media,int index,String quality,boolean caption)throws Exception{
         JSONArray list=media.getJSONArray("socialItems");JSONObject item=list.getJSONObject(index);String kind=item.getString("kind");boolean audio=quality.equals("mp3")&&kind.equals("video");

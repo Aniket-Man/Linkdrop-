@@ -1,0 +1,42 @@
+name: LinkDrop 1.4 development checks
+on:
+  push:
+    branches: ['feature/linkdrop-1.4.0']
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Unit and syntax checks
+        run: |
+          mkdir -p /tmp/linkdrop-tests
+          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest}.java
+          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
+          python3 tests/test_lookup_worker.py
+          python3 tests/test_no_cooldown.py
+          python3 -m py_compile tools/build.py
+          for f in app/src/main/assets/{app,status,social}.js; do node --check "$f"; done
+      - name: Existing and new mobile UI checks
+        run: |
+          npm install --prefix "$RUNNER_TEMP/linkdrop-ui" --no-audit --no-fund playwright@1.51.1
+          export NODE_PATH="$RUNNER_TEMP/linkdrop-ui/node_modules"
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium || true)"
+          if [[ -z "$CHROME_PATH" ]]; then "$RUNNER_TEMP/linkdrop-ui/node_modules/.bin/playwright" install chromium; fi
+          node tests/test_download_ui.cjs
+          node tests/test_social_status_ui.cjs
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;36.0.0'
+      - name: Compile Android development build
+        run: python3 tools/build.py --allow-missing-guide-art --output build/Linkdrop-development-check.apk
+      - name: Report remaining asset gate
+        run: |
+          for n in 01 02 03 04; do
+            test -f "app/src/main/assets/status-guide/step-$n.png" || echo "::warning::Original guide step $n is missing; this development build must not be released."
+          done

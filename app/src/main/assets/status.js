@@ -8,7 +8,7 @@ function statusShow(mode){
 function closeStatusTool(){statusMode='';$('statusTool').hidden=true;}
 function statusBackHandler(){if(!statusMode)return false;if(statusMode==='guide'&&statusReplay){statusReplay=false;statusEnterGallery();}else{closeStatusTool();page('capture');}return true;}
 function statusEnterGallery(){if(!Mobile.statusHasAccess()){statusShow('permission');return;}statusShow('gallery');statusRefresh();}
-function statusPermission(){if(statusMode)statusShow('permission');}
+function statusPermission(){statusBusy=false;if(statusMode)statusShow('permission');}
 function statusRefresh(){if(statusBusy||statusSaving)return;statusBusy=true;$('statusMessage').textContent='Finding available statuses…';Mobile.statusScan();}
 function statusOnResume(){if(statusMode==='gallery')statusRefresh();}
 function statusError(message){statusBusy=false;statusSaving=false;if(!statusMode)return;$('statusMessage').textContent=message;$('statusSaveAll').disabled=false;}
@@ -33,3 +33,5 @@ $('statusOpenWhatsApp').onclick=$('statusEmptyWhatsApp').onclick=()=>Mobile.stat
 $('statusRefresh').onclick=statusRefresh;
 $('statusSaveAll').onclick=()=>statusSave(statusList.filter(m=>!m.saved&&(statusFilter==='all'||m.type===statusFilter)).map(m=>m.id));
 $('statusFilters').onclick=e=>{const b=e.target.closest('[data-status-filter]');if(b){statusFilter=b.dataset.statusFilter;renderStatuses();}};
+
+if('IntersectionObserver' in window){const observer=new IntersectionObserver(entries=>entries.forEach(e=>e.target.classList.toggle('in-view',e.isIntersecting)));document.querySelectorAll('.status-connector').forEach(n=>observer.observe(n));}else document.querySelectorAll('.status-connector').forEach(n=>n.classList.add('in-view'));

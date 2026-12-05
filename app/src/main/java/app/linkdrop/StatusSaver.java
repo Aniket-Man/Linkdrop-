@@ -84,7 +84,7 @@ final class StatusSaver {
         ContentResolver r=activity.getContentResolver();Uri dest=r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);if(dest==null)throw new IOException("Unable to create download.");
         boolean committed=false;
         try{try(InputStream in=r.openInputStream(i.uri);OutputStream out=r.openOutputStream(dest)){if(in==null||out==null)throw new IOException("Media is no longer available.");byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();out.write(b,0,n);}}
-            v.clear();v.put(MediaStore.Downloads.IS_PENDING,0);committed=r.update(dest,v,null,null)==1;if(!committed)throw new IOException("Unable to publish saved media.");prefs.edit().putString("saved."+i.id,dest.toString()).apply();return "Saved";
+            v.clear();v.put(MediaStore.Downloads.IS_PENDING,0);committed=r.update(dest,v,null,null)==1;if(!committed)throw new IOException("Unable to publish saved media.");prefs.edit().putString("saved."+i.id,dest.toString()).apply();try{Transfers.addSavedStatus(activity,i.id,name,i.mime,dest,i.size);}catch(Exception ignored){}return "Saved";
         }finally{if(!committed)r.delete(dest,null,null);}
     }
 }

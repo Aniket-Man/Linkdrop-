@@ -130,7 +130,7 @@ public class TransferService extends Service {
             if(social){
                 update(id,title,"Downloading media",-1,true);
                 socialFile=Social.download(this,operation,j.getString("url"),o,folder,(bytes,total)->{
-                    stats.sample(o.optString("selector"),bytes,total,0,0,SystemClock.elapsedRealtime());
+                    stats.sample(o.optString("selector"),bytes,total,0,-1,SystemClock.elapsedRealtime());
                     update(id,title,"Downloading media",total>0?(int)Math.min(100,bytes*100/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());
                 });
             }
@@ -290,7 +290,7 @@ public class TransferService extends Service {
                 pending=null;
                 stem=actualName;
             }
-            if(social&&!o.optString("caption").isEmpty())try{saveAsset(stem+".txt","text/plain",o.optString("caption").getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(Exception ex){warning+="Caption could not be saved. ";}
+            if((social||SocialUrl.supported(j.optString("url")))&&!o.optString("caption").isEmpty())try{saveAsset(stem+".txt","text/plain",o.optString("caption").getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(Exception ex){warning+="Caption could not be saved. ";}
             // Audio is already safely committed. Independently save each optional file.
             if(music&&extras!=null){
                 if(lyrics!=null){

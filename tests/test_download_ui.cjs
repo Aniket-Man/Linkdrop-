@@ -5,8 +5,8 @@ const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
 const root=path.resolve(__dirname,'../app/src/main/assets');
 const server=http.createServer((req,res)=>{
   const name=req.url==='/'?'index.html':req.url.slice(1);
-  if(!/^[a-zA-Z0-9_.-]+$/.test(name)){res.writeHead(404);res.end();return;}
-  const mime={html:'text/html',js:'application/javascript',css:'text/css',ttf:'font/ttf'}[name.split('.').pop()]||'application/octet-stream';
+  if(!/^(?:[a-zA-Z0-9_.-]+|brands\/[a-zA-Z0-9_-]+\.png|status-guide\/step-0[1-4]\.png)$/.test(name)||name.includes("..")){res.writeHead(404);res.end();return;}
+  const mime={html:'text/html',js:'application/javascript',css:'text/css',ttf:'font/ttf',png:'image/png'}[name.split('.').pop()]||'application/octet-stream';
   try{res.writeHead(200,{'Content-Type':mime});res.end(fs.readFileSync(path.join(root,name)));}catch{res.end();}
 });
 const jobs=[

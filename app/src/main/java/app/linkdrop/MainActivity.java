@@ -220,7 +220,11 @@ public class MainActivity extends Activity {
                 List<JSONObject> batch=new ArrayList<>();
                 for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))batch.add(musicOption(o,quality,extras));}
                 Transfers.addBatch(this,media,batch);
-            } else Transfers.add(this,media,"music".equals(option.optString("mode"))?musicOption(option,quality,extras):option);
+            } else {
+                JSONObject chosen="music".equals(option.optString("mode"))?musicOption(option,quality,extras):new JSONObject(option.toString());
+                if(SocialUrl.supported(media.optString("url"))){chosen.put("platform",SocialUrl.platform(media.optString("url")));chosen.put("caption",extras.optBoolean("socialCaption")?media.optString("description"):"");}
+                Transfers.add(this,media,chosen);
+            }
             startTransfers(null);
             js("enqueued()");
             if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&

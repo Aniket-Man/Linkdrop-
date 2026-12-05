@@ -94,7 +94,7 @@ final class Transfers {
     }
     static synchronized boolean retry(Context ctx,String id) {
         JSONObject j=get(id);
-        if (j==null||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
+        if (j==null||j.optString("url").equals("local:whatsapp")||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
         put(j,"state","queued"); j.remove("message");j.remove("assets");j.remove("summary"); save(ctx); return true;
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
@@ -118,6 +118,13 @@ final class Transfers {
     }
     static synchronized void assets(Context ctx,String id,JSONObject report){
         JSONObject j=get(id);if(j==null)return;put(j,"assets",report);save(ctx);
+    }
+    static synchronized void addSavedStatus(Context ctx,String id,String title,String mime,Uri uri,long bytes)throws JSONException{
+        init(ctx);String jobId="status-"+id;JSONObject existing=get(jobId);
+        JSONObject option=Video.obj("mode",mime.startsWith("video/")?"statusVideo":"statusPhoto","label","Original","platform","whatsapp","selector",id);
+        if(existing==null){rows.put(Video.obj("id",jobId,"title",title,"url","local:whatsapp","channel","","option",option,"state","done","time",System.currentTimeMillis(),"uri",uri.toString(),"summary",Video.obj("downloaded",DownloadStats.size(bytes)),"thumbnail",""));}
+        else{put(existing,"state","done");put(existing,"uri",uri.toString());existing.remove("message");}
+        save(ctx);
     }
     static synchronized void uri(Context ctx,String id,Uri uri) {
         JSONObject j=get(id); if (uri==null) j.remove("uri"); else put(j,"uri",uri.toString()); save(ctx);
