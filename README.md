@@ -109,3 +109,6 @@ Spotify playlist quality and extras controls precede Download all and individual
 
 ## v1.3.1
 Playlist preview now progressively resolves missing artwork for each exact public Spotify track link, without starting a media download. A single background worker and cancellation on link change avoid blocking the playlist. Results update the matching row and native enqueue metadata; known artwork is reused by the download engine. Public rate limits stop artwork prefetch, and unavailable covers keep their placeholder. Browser regression tests simulate initially missing covers and reject stale/mismatched track callbacks.
+
+## v1.3.2
+Cancel actions use an in-app confirmation instead of WebView window.confirm. Active cancellation signals every attached process, interrupts the worker, and stays in canceling state until cleanup; queued cancellation is immediate. A canceled job is not requeued on restart. Completed files are not removed. UI tests cover both cancellation entry points, dismissal and state transitions; real Android subprocess behavior still needs device testing.

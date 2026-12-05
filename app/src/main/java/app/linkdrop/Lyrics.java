@@ -39,7 +39,7 @@ final class Lyrics {
         waitTurn(task);
         HttpURLConnection c=(HttpURLConnection)new URL("https://lrclib.net"+path).openConnection();
         c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(8000);
-        c.setRequestProperty("User-Agent","LinkDrop/1.3.1 (https://github.com/Aniket-Man/Linkdrop-)");
+        c.setRequestProperty("User-Agent","LinkDrop/1.3.2 (https://github.com/Aniket-Man/Linkdrop-)");
         c.setRequestProperty("Accept","application/json");
         try{
             int status=c.getResponseCode();if(status==404)return null;

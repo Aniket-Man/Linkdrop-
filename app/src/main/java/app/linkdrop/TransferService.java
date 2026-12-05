@@ -67,8 +67,10 @@ public class TransferService extends Service {
                 if(c!=null&&c.moveToFirst()&&c.getInt(0)==0)return;
             }catch(Exception ignored){}
         }
-        Transfers.state(this,id,"canceled","");
-        Engine.Task t=active.get(id);if(t!=null)t.cancel();
+        Engine.Task t=active.get(id);
+        if(t==null){Transfers.state(this,id,"canceled","Download canceled.");return;}
+        Transfers.state(this,id,"canceling","Stopping download and removing unfinished files…");
+        t.cancel();
     }
     private int slots(){
         int preferred=getSharedPreferences("settings",0).getInt("parallel",2);
@@ -90,14 +92,17 @@ public class TransferService extends Service {
         while(active.size()<Math.min(2,slots())){
             JSONObject j=Transfers.claim(this,active.keySet());if(j==null)break;
             String id=j.optString("id");Engine.Task operation=new Engine.Task();active.put(id,operation);
-            worker.submit(()->{try{runJob(j,operation);}finally{main.post(()->{synchronized(this){active.remove(id);schedule();}});}});
+            worker.submit(()->{operation.bindRunner();try{runJob(j,operation);}finally{
+                operation.unbindRunner();Thread.interrupted();
+                main.post(()->{synchronized(this){active.remove(id);if("canceling".equals(j.optString("state")))Transfers.state(this,id,"canceled","Download canceled.");schedule();}});
+            }});
         }
         if(active.isEmpty()&&!Transfers.hasQueued()){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(lastStart);}
     }
     private synchronized void update(String id,String title,String stage,int pct,boolean force){update(id,title,stage,pct,force,"","","");}
     private synchronized void update(String id,String title,String stage,int pct,boolean force,String speed,String downloaded,String eta) {
+        JSONObject job=Transfers.get(id);if(job==null||!"active".equals(job.optString("state"))||stopping)return;
         Transfers.progress(id,pct,stage,speed,downloaded,eta);
-        if(stopping)return;
         long now=SystemClock.elapsedRealtime();
         if(force||now-lastNotification>900){
             lastNotification=now;
@@ -125,6 +130,7 @@ public class TransferService extends Service {
         final DownloadStats stats=new DownloadStats(SystemClock.elapsedRealtime());
         Future<File> coverFuture=null; File savedCover=null; JSONObject lyrics=null; JSONObject extras=null; JSONObject report=new JSONObject();
         try {
+            operation.check();
             if (!folder.mkdirs()&&!folder.isDirectory()) throw new IOException("Could not create temporary download folder.");
             if(folder.getUsableSpace()<32L*1024*1024)throw new IOException("Not enough free storage to start download.");
             update(id,title,"Preparing",-1,true);
@@ -315,6 +321,8 @@ public class TransferService extends Service {
                 }
             }
         } finally {
+            // Cancellation interrupts the worker to unblock waits; clear that flag before cleanup.
+            Thread.interrupted();
             if(pending!=null) {
                 try {getContentResolver().delete(pending,null,null);} catch(Exception ignored) {}
                 Transfers.uri(this,id,null);

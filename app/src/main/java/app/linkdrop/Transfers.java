@@ -19,7 +19,7 @@ final class Transfers {
             JSONObject j=rows.optJSONObject(i);
             if (j==null) continue;
             String state=j.optString("state");
-            if ("active".equals(state)||"queued".equals(state)) {
+            if ("active".equals(state)||"queued".equals(state)||"canceling".equals(state)) {
                 boolean completed=false;
                 String raw=j.optString("uri","");
                 if (!raw.isEmpty()) {
@@ -29,8 +29,8 @@ final class Transfers {
                         if (!completed) ctx.getContentResolver().delete(uri,null,null);
                     } catch (RuntimeException ignored) { }
                 }
-                put(j,"state",completed?"done":"queued");
-                put(j,"message",completed?"":"Queued after interruption; download will restart.");
+                put(j,"state",completed?"done":"canceling".equals(state)?"canceled":"queued");
+                put(j,"message",completed?"":"canceling".equals(state)?"Download canceled.":"Queued after interruption; download will restart.");
                 if (!completed) j.remove("uri");
             }
         }

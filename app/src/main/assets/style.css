@@ -78,3 +78,5 @@ nav{padding:7px 12px 8px}nav>div{gap:5px}nav button{min-width:0;max-width:none;m
 .playlist-single svg{width:20px;height:20px}.playlist-download:disabled{opacity:.55}
 .playlist-result .downloadbar[hidden]{display:none}
 @media(max-width:350px){.playlist-track{gap:8px;padding:9px}.playlist-track .media-art{width:42px;height:42px;flex-basis:42px}}
+
+#cancelDialog{z-index:30}.cancel-sheet{max-width:440px;text-align:center;background:white!important;padding:18px 20px 14px}.cancel-symbol{display:grid;place-items:center;margin:12px auto;width:56px;height:56px;border-radius:16px;background:#e8efdf;color:var(--green)}.cancel-symbol svg{width:28px;height:28px}.cancel-sheet h2{color:var(--green);margin:8px 0}.cancel-sheet p{color:var(--soft);font-size:13px;margin:8px 0;overflow-wrap:anywhere}.cancel-sheet #cancelName{color:var(--green);font-weight:650}.cancel-sheet .primary{justify-content:center}.cancel-sheet .sheet-actions{background:white;padding-top:10px}.cancel-sheet .update-secondary{margin-top:5px}

@@ -12,20 +12,22 @@ final class Engine {
     interface Line { void read(String line); }
 
     static class Task {
-        private Process process;
+        private final java.util.Set<Process> processes=new java.util.HashSet<>();
         private boolean canceled;
+        private Thread runner;
+        synchronized void bindRunner(){runner=Thread.currentThread();if(canceled)runner.interrupt();}
+        synchronized void unbindRunner(){runner=null;}
         synchronized void attach(Process p) throws InterruptedException {
-            process = p;
-            if (canceled) { p.destroyForcibly(); throw new InterruptedException(); }
+            if(canceled){p.destroyForcibly();throw new InterruptedException();}
+            processes.add(p);
         }
-        synchronized void detach(Process p) { if (process==p) process=null; }
-        synchronized void cancel() {
-            canceled = true;
-            if (process != null) {
-                process.destroyForcibly();
-            }
+        synchronized void detach(Process p){processes.remove(p);}
+        synchronized void cancel(){
+            canceled=true;
+            for(Process p:processes)try{p.destroyForcibly();}catch(RuntimeException ignored){}
+            if(runner!=null)runner.interrupt();
         }
-        synchronized void check() throws InterruptedException { if (canceled||Thread.currentThread().isInterrupted()) throw new InterruptedException(); }
+        synchronized void check() throws InterruptedException { if(canceled||Thread.currentThread().isInterrupted())throw new InterruptedException(); }
     }
 
     private static final String VERSION = "engine-2026.11.23-r2";

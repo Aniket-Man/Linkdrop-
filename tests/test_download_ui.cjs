@@ -24,7 +24,7 @@ const jobs=[
    const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.addInitScript(initial=>{
-    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.3.1',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
+    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.3.2',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
    },jobs);
    // Deterministic landscape and square image fixtures; never fetch external artwork during tests.
    await page.route('https://i.ytimg.com/**',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#416747"/><rect x="4" y="4" width="312" height="172" fill="none" stroke="#d8f78a" stroke-width="5"/><path d="M135 55L195 90L135 125Z" fill="#d8f78a"/></svg>'}));
@@ -119,20 +119,38 @@ const jobs=[
    await page.evaluate(()=>enqueued());assert(await page.locator('#playlistDownloadAll').isVisible());
    await page.locator('#playlistDownloadAll').click();assert.equal(await page.evaluate(()=>window.calls[1][1]),2);
    await page.evaluate(()=>enqueued());
+   // Confirm/cancel must not depend on a browser-native confirm dialog.
+   await page.locator('#navLib').click();
+   await page.evaluate(()=>{window.cancelCalls=[];Mobile.cancel=id=>{window.cancelCalls.push(id);};openJob('a');});
+   await page.locator('#jobAction').click();
+   assert(await page.locator('#cancelDialog').isVisible());
+   await page.locator('#keepDownload').click();assert.equal(await page.evaluate(()=>window.cancelCalls.length),0);
+   await page.locator('#jobAction').click();await page.locator('#confirmCancel').click();
+   assert.deepEqual(await page.evaluate(()=>window.cancelCalls),['a']);
+   await page.evaluate(()=>{window.testJobs[0].state='canceling';refreshJobs();});
+   assert.equal(await page.locator('#jobAction').textContent(),'Canceling…');assert(await page.locator('#jobAction').isDisabled());
+   await page.evaluate(()=>{window.testJobs[0].state='canceled';refreshJobs();});
+   assert.equal(await page.locator('#jobAction').textContent(),'Retry download');
+   await page.locator('#closeJob').click();
+   await page.locator('#allList [data-job="b"] .job-menu').click();
+   await page.locator('#allList [data-job="b"] .job-actions button').click();
+   await page.locator('#confirmCancel').click();
+   assert.deepEqual(await page.evaluate(()=>window.cancelCalls),['a','b']);
+   await page.evaluate(()=>{window.testJobs[0].state='active';refreshJobs();});
    await page.locator('#navUpdates').click();
-   assert(await page.locator('#updates').isVisible());assert.equal(await page.locator('#installedVersion').textContent(),'v1.3.1');
+   assert(await page.locator('#updates').isVisible());assert.equal(await page.locator('#installedVersion').textContent(),'v1.3.2');
    assert(await page.locator('#channelStable').getAttribute('aria-checked')==='true');
    await page.locator('#channelBeta').click();assert(await page.locator('#channelBeta').getAttribute('aria-checked')==='true');
    await page.evaluate(()=>noUpdate());await page.locator('#channelStable').click();await page.evaluate(()=>noUpdate());
    if(width===390)await page.screenshot({path:'build/ui-preview/updates-page.png',fullPage:true});
    await page.locator('#navLink').click();
-   await page.evaluate(()=>{showUpdate({versionCode:17,versionName:'1.3.2',size:51000000,notes:'New dedicated updates section\nImproved reliability'},true,false);});
+   await page.evaluate(()=>{showUpdate({versionCode:18,versionName:'1.3.3',size:51000000,notes:'New dedicated updates section\nImproved reliability'},true,false);});
    assert(await page.locator('#updatePrompt').isHidden()); // existing active jobs
    await page.evaluate(()=>{window.testJobs.forEach(j=>j.state='done');refreshJobs();reset();maybeUpdatePopup();});
    await page.locator('#updatePrompt').waitFor({state:'visible'});
    if(width===390)await page.screenshot({path:'build/ui-preview/automatic-update.png'});
    await page.locator('#promptLater').click();assert(await page.locator('#navUpdateDot').isVisible());
-   await page.evaluate(()=>{showUpdate({versionCode:17,versionName:'1.3.2',size:51000000,notes:'Test'},true,false);});
+   await page.evaluate(()=>{showUpdate({versionCode:18,versionName:'1.3.3',size:51000000,notes:'Test'},true,false);});
    assert(await page.locator('#updatePrompt').isHidden());
    await page.locator('#quickUpdates').click();await page.locator('#getUpdate').click();
    await page.evaluate(()=>{updateProgress(1000000,51000000);updateProgress(15000000,51000000);});

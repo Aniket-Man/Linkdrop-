@@ -289,7 +289,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",2);}
         @JavascriptInterface public void setParallel(int n){if(n==1||n==2||n==3||n==5)getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();}
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}
-        @JavascriptInterface public void cancel(String id){runOnUiThread(()->startTransfers(id));}
+        @JavascriptInterface public void cancel(String id){runOnUiThread(()->{try{if(id==null||Transfers.get(id)==null){message("Download not found.");return;}startTransfers(id);}catch(RuntimeException ex){message("Could not cancel download. Try again.");}});}
         @JavascriptInterface public void retry(String id){runOnUiThread(()->{if(Transfers.retry(MainActivity.this,id))startTransfers(null);});}
         @JavascriptInterface public void repairLyrics(String id){runOnUiThread(()->{
             if(!repairing.add(id))return;

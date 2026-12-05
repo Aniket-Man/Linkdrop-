@@ -135,15 +135,28 @@ function jobThumbnail(j){
   if(j.thumbnail){const img=el('img','job-cover');img.alt='';img.onerror=()=>img.remove();img.src=j.thumbnail;tile.append(img);}
   return tile;
 }
+let cancelTarget=null;
+function askCancel(j){
+  if(!j||!['active','queued'].includes(j.state))return;
+  cancelTarget=j.id;$('cancelName').textContent=j.title;$('cancelDialog').hidden=false;$('keepDownload').focus();
+}
+function dismissCancel(){cancelTarget=null;$('cancelDialog').hidden=true;}
+$('keepDownload').onclick=dismissCancel;
+$('cancelDialog').onclick=e=>{if(e.target===$('cancelDialog'))dismissCancel();};
+$('confirmCancel').onclick=()=>{
+  const id=cancelTarget;dismissCancel();if(!id)return;
+  try{Mobile.cancel(id);notice('Cancellation requested…');}catch{notice('Could not request cancellation. Try again.');}
+  setTimeout(refreshJobs,150);
+};
 function jobRow(j,snap){
   const m=jobMedia(j),row=el('article','job '+m.kind+'-job'),line=el('div','jobrow'),tile=jobThumbnail(j);row.dataset.job=j.id;row.dataset.state=j.state;
-  const live=j.progress||{},info=el('div','info'),status={done:'Saved to Downloads/Linkdrop',failed:'Failed',canceled:'Canceled',queued:'Waiting in queue',active:live.phase||'Starting'};
+  const live=j.progress||{},info=el('div','info'),status={done:'Saved to Downloads/Linkdrop',failed:'Failed',canceled:'Canceled',canceling:'Canceling…',queued:'Waiting in queue',active:live.phase||'Starting'};
   const name=el('strong','job-title',j.title);name.title=j.title;info.append(name);
   info.append(el('p','job-source',[m.source,m.creator].filter(Boolean).join(' · ')),el('p','status',[j.option.label,status[j.state]].filter(Boolean).join(' · ')));
   const openDetails=el('button','job-info-button');openDetails.type='button';openDetails.setAttribute('aria-label','View download details for '+j.title);openDetails.append(tile,info);openDetails.onclick=()=>openJob(j.id);line.append(openDetails);
   const more=el('button','job-menu');more.type='button';more.setAttribute('aria-label','Download actions for '+j.title);more.setAttribute('aria-expanded','false');more.append(icon('more'));line.append(more);row.append(line);
-  const menu=el('div','job-actions');menu.hidden=true;const action=j.state==='done'?'Open file':['failed','canceled'].includes(j.state)?'Retry download':'Cancel download';
-  const actionButton=el('button','smallbtn',action);actionButton.type='button';actionButton.onclick=()=>{menu.hidden=true;more.setAttribute('aria-expanded','false');if(j.state==='done')Mobile.open(j.id);else if(['failed','canceled'].includes(j.state))Mobile.retry(j.id);else if(confirm('Cancel this download?'))Mobile.cancel(j.id);setTimeout(refreshJobs,150);};menu.append(actionButton);
+  const menu=el('div','job-actions');menu.hidden=true;const action=j.state==='done'?'Open file':['failed','canceled'].includes(j.state)?'Retry download':j.state==='canceling'?'Canceling…':'Cancel download';
+  const actionButton=el('button','smallbtn',action);actionButton.type='button';actionButton.disabled=j.state==='canceling';actionButton.onclick=()=>{menu.hidden=true;more.setAttribute('aria-expanded','false');if(j.state==='done')Mobile.open(j.id);else if(['failed','canceled'].includes(j.state))Mobile.retry(j.id);else askCancel(j);setTimeout(refreshJobs,150);};menu.append(actionButton);
   more.onclick=()=>{menu.hidden=!menu.hidden;more.setAttribute('aria-expanded',String(!menu.hidden));};
   if(j.state==='active'){const track=el('div','track'),bar=el('span');track.setAttribute('role','progressbar');track.setAttribute('aria-label','Download progress');track.append(bar);const meta=el('div','job-metrics');meta.append(el('span','job-percent'),el('span','job-speed'));row.append(track,meta);patchProgress(row,j);}
   if(j.state==='queued'&&j.message)row.append(el('p','status queue-note',j.message));
@@ -152,7 +165,7 @@ function jobRow(j,snap){
 }
 function patchProgress(row,j){const p=j.progress||{},status=row.querySelector('.status'),track=row.querySelector('.track');if(!track)return;const known=Number.isFinite(p.percent)&&p.percent>=0;status.textContent=[j.option.label,p.phase||'Preparing'].filter(Boolean).join(' · ');track.classList.toggle('indeterminate',!known);track.firstChild.style.width=known?Math.max(0,Math.min(100,p.percent))+'%':'';if(known)track.setAttribute('aria-valuenow',p.percent);else track.removeAttribute('aria-valuenow');row.querySelector('.job-percent').textContent=known?p.percent+'%':'Working…';row.querySelector('.job-speed').textContent=p.speed||'';}
 function refreshJobs(){let str;try{str=Mobile.jobs();}catch{return;}if(str===jobsKey)return;jobsKey=str;let snap;try{snap=JSON.parse(str);}catch{return;}const jobs=(snap.jobs||[]).slice().reverse();latestJobs=jobs;if(currentJobId)drawJob();
-  const busy=jobs.filter(j=>['active','queued'].includes(j.state));$('busyCount').hidden=!busy.length;$('busyCount').textContent=busy.length;
+  const busy=jobs.filter(j=>['active','queued','canceling'].includes(j.state));$('busyCount').hidden=!busy.length;$('busyCount').textContent=busy.length;
   for(const [id,all] of [['recentList',false],['allList',true]]){
     const list=$(id);if(!jobs.length){list.replaceChildren(empty(all));continue;}
     const old=new Map([...list.children].map(row=>[row.dataset.job||row.dataset.group,row])),keep=new Set();let pos=0;
@@ -188,7 +201,7 @@ function drawJob(){
  title.append(expand);
  if(m.kind==='spotify'&&m.creator)title.append(el('p','detail-creator',m.creator));
  title.append(el('p','detail-source',[m.source,m.kind==='youtube'?m.creator:'',j.option.label].filter(Boolean).join(' · ')),
-   el('p','detail-status',done?'Download complete':j.state==='queued'?'Waiting in queue':active?phase:j.state==='failed'?'Download failed':'Canceled'));
+   el('p','detail-status',done?'Download complete':j.state==='queued'?'Waiting in queue':active?phase:j.state==='canceling'?'Canceling…':j.state==='failed'?'Download failed':'Canceled'));
  head.append(tile,title);root.append(head);
  // Measure the clamped title itself, rather than guessing from character count.
  expand.hidden=!expandedJobTitle&&name.scrollHeight<=name.clientHeight+1;
@@ -196,7 +209,7 @@ function drawJob(){
  const timeline=el('div','detail-timeline');
  steps.forEach((label,i)=>{
    let state=i<index?'complete':i===index&&active?'current':'waiting';
-   if(j.state==='queued'||j.state==='failed'||j.state==='canceled')state=i===0?'complete':'waiting';
+   if(['queued','failed','canceled','canceling'].includes(j.state))state=i===0?'complete':'waiting';
    if(music&&i===4&&j.option.extras&&j.option.extras.lyrics===false&&j.option.extras.lrc===false&&j.option.extras.txt===false)state='skipped';
    if(done&&music&&i===4&&assets.lyrics==='unavailable')state='warning';
    if(music&&i===5&&assets.cover==='skipped')state='skipped';
@@ -213,8 +226,9 @@ function drawJob(){
  if(done&&music){const report=el('div','detail-report');report.append(el('h3','','Saved music extras'));const names={embeddedLyrics:'Embedded lyrics',lrc:'Synced lyrics (.lrc)',txt:'Plain lyrics (.txt)',cover:'Album artwork',jpg:'Separate cover (.jpg)'};Object.entries(names).forEach(([k,label])=>{const v=assets[k];if(v){const r=el('div','report-row');r.append(el('span','',label),el('strong','',v));report.append(r);}});if(assets.lyricsSource)report.append(el('small','','Lyrics source: '+assets.lyricsSource));if(assets.lyricsError)report.append(el('small','',assets.lyricsError));if(assets.embedError)report.append(el('p','detail-warning',assets.embedError));if(assets.repair)report.append(el('p','',assets.repair));
  if(['failed','unverified','unavailable'].includes(assets.embeddedLyrics)&&(assets.lrc==='saved'||assets.txt==='saved')){const repair=el('button','primary repair-lyrics','Repair lyrics');repair.type='button';repair.onclick=()=>{if(!confirm('Create a repaired copy using saved lyrics? Your original audio will be kept.'))return;repair.disabled=true;repair.textContent='Repairing lyrics…';Mobile.repairLyrics(j.id);};report.append(repair);}if(!Object.keys(assets).length)report.append(el('p','','No verification report for this older download.'));root.append(report);}
  if(j.message)root.append(el('p','detail-warning',j.message));
- $('jobAction').textContent=done?'Open file':active||j.state==='queued'?'Cancel download':'Retry download';
- $('jobAction').onclick=()=>{if(done)Mobile.open(j.id);else if(active||j.state==='queued'){if(confirm('Cancel this download?'))Mobile.cancel(j.id);}else Mobile.retry(j.id);};
+ $('jobAction').disabled=j.state==='canceling';
+ $('jobAction').textContent=done?'Open file':j.state==='canceling'?'Canceling…':active||j.state==='queued'?'Cancel download':'Retry download';
+ $('jobAction').onclick=()=>{if(done)Mobile.open(j.id);else if(active||j.state==='queued')askCancel(j);else if(j.state!=='canceling')Mobile.retry(j.id);};
  root.scrollTop=oldScroll;
 }
 $('closeJob').onclick=closeJob;$('jobOverlay').onclick=e=>{if(e.target===$('jobOverlay'))closeJob();};
@@ -224,7 +238,7 @@ function enqueued(){const keep=playlistEnqueue;clearTimeout(enqueueTimeout);enqu
  if(keep&&data){renderFormats();refreshJobs();notice('Track added to downloads.');return;}
  $('link').value='';reset();page('capture');notice('Download added. Paste another link anytime.');$('download').disabled=false;}
 function help(open){$('overlay').hidden=!open;if(open){$('close').focus();}else{$('help').focus();}}
-function goBack(){if(!$('jobOverlay').hidden){closeJob();return true;}if(!$('qualityOverlay').hidden){closeQuality();return true;}if(!$('updatePrompt').hidden){dismissUpdatePrompt();return true;}if(!$('overlay').hidden){help(false);return true;}if(tab==='library'||tab==='updates'){page('capture');return true;}if(view!=='home'){reset();return true;}return false;}
+function goBack(){if(!$('cancelDialog').hidden){dismissCancel();return true;}if(!$('jobOverlay').hidden){closeJob();return true;}if(!$('qualityOverlay').hidden){closeQuality();return true;}if(!$('updatePrompt').hidden){dismissUpdatePrompt();return true;}if(!$('overlay').hidden){help(false);return true;}if(tab==='library'||tab==='updates'){page('capture');return true;}if(view!=='home'){reset();return true;}return false;}
 $('navLink').onclick=()=>page('capture');$('navLib').onclick=$('all').onclick=()=>page('library');
 $('help').onclick=()=>help(true);$('close').onclick=$('gotit').onclick=()=>help(false);$('overlay').onclick=e=>{if(e.target===$('overlay'))help(false);};
 document.addEventListener('keydown',e=>{if($('overlay').hidden)return;if(e.key==='Escape')help(false);if(e.key==='Tab'){if(e.shiftKey&&document.activeElement===$('close')){e.preventDefault();$('gotit').focus();}else if(!e.shiftKey&&document.activeElement===$('gotit')){e.preventDefault();$('close').focus();}}});
@@ -254,7 +268,7 @@ function formatUpdateSize(n){return Number.isFinite(n)&&n>=0?(n>=1e6?(n/1e6).toF
 function notesInto(node,notes){node.replaceChildren();const lines=String(notes||'See release details on GitHub.').split(/\r?\n/).map(s=>s.trim()).filter(Boolean).slice(0,20);for(const line of lines){const r=el('div','update-note');r.append(icon('check'),el('span','',line.replace(/^[-*]\s+/,'')));node.append(r);}}
 function showUpdate(info,automatic=false,verified=false){if(!info||!info.versionCode)return;const same=availableUpdate&&availableUpdate.versionCode===info.versionCode;if(same&&['downloading','verifying','canceling','ready'].includes(updateState))return;availableUpdate=info;$('updateOffer').hidden=false;$('newVersion').textContent='LinkDrop v'+info.versionName;$('updateMeta').textContent=(info.beta?'Beta':'Stable')+' release · '+formatUpdateSize(Number(info.size));notesInto($('releaseNotes'),info.notes);$('promptVersion').textContent='v'+info.versionName;$('promptMeta').textContent=$('updateMeta').textContent;notesInto($('promptNotes'),info.notes);updateIndicators();setUpdateState(verified?'ready':'available');updateStatus(verified?'Verified update ready.':'A new update is available.');if(automatic&&!verified&&Number(info.versionCode)>popupSeen)pendingPopup=true;maybeUpdatePopup();}
 function dismissUpdatePrompt(){$('updatePrompt').hidden=true;}
-function maybeUpdatePopup(){if(!pendingPopup||!availableUpdate||document.hidden||tab!=='capture'||view!=='home'||document.activeElement===$('link')||latestJobs.some(j=>['queued','active'].includes(j.state))||!$('overlay').hidden||!$('qualityOverlay').hidden||!$('jobOverlay').hidden)return;if(Number(availableUpdate.versionCode)<=popupSeen){pendingPopup=false;return;}pendingPopup=false;popupSeen=Number(availableUpdate.versionCode);Mobile.markUpdatePopup(popupSeen);$('updatePrompt').hidden=false;$('promptNow').focus();}
+function maybeUpdatePopup(){if(!pendingPopup||!availableUpdate||document.hidden||tab!=='capture'||view!=='home'||document.activeElement===$('link')||latestJobs.some(j=>['queued','active','canceling'].includes(j.state))||!$('overlay').hidden||!$('qualityOverlay').hidden||!$('jobOverlay').hidden)return;if(Number(availableUpdate.versionCode)<=popupSeen){pendingPopup=false;return;}pendingPopup=false;popupSeen=Number(availableUpdate.versionCode);Mobile.markUpdatePopup(popupSeen);$('updatePrompt').hidden=false;$('promptNow').focus();}
 function beginUpdate(){if(!availableUpdate||updateLocked())return;lastBytes=lastStamp=updateRate=0;$('updateTrack').classList.add('indeterminate');$('updateTrack').firstChild.style.width='';$('updateTrack').removeAttribute('aria-valuenow');$('updatePhase').textContent='Downloading update';$('updatePercent').textContent='0%';for(const id of ['updateSpeed','updateBytes','updateEta'])$(id).textContent='—';setUpdateState('downloading');updateStatus('Downloading update…');Mobile.downloadUpdate();}
 function updateProgress(bytes,total){if(updateState==='canceling')return;setUpdateState('downloading');const now=performance.now();if(lastStamp&&bytes>lastBytes){const rate=(bytes-lastBytes)*1000/Math.max(1,now-lastStamp);updateRate=updateRate?updateRate*.65+rate*.35:rate;}lastStamp=now;lastBytes=bytes;const pct=total>0?Math.min(100,Math.floor(100*bytes/total)):0;$('updateTrack').classList.toggle('indeterminate',total<=0);$('updateTrack').firstChild.style.width=pct+'%';$('updateTrack').setAttribute('aria-valuenow',pct);$('updatePercent').textContent=pct+'%';$('updateBytes').textContent=formatUpdateSize(bytes)+(total>0?' / '+formatUpdateSize(total):'');$('updateSpeed').textContent=updateRate>0?formatUpdateSize(updateRate)+'/s':'—';$('updateEta').textContent=updateRate>0&&total>0?Math.ceil(Math.max(0,total-bytes)/updateRate)+' sec':'—';}
 function updateVerifying(){setUpdateState('verifying');$('updatePhase').textContent='Verifying update';$('updatePercent').textContent='';$('updateTrack').classList.add('indeterminate');$('updateTrack').firstChild.style.width='';$('updateTrack').removeAttribute('aria-valuenow');$('updateEta').textContent='Verifying';updateStatus('Checking APK integrity and signing certificate…');}
