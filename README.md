@@ -71,3 +71,7 @@ Audio conversion and metadata embedding are separate stages. FFmpeg tagging uses
 ## 1.2.3 artwork hotfix
 
 Spotify artwork lookup uses available track-specific image fields, oEmbed and public track-page image metadata; image downloads are restricted to known Spotify CDN HTTPS paths. M4A/MP4 cover tagging uses Mutagen 1.47.0 to write standard covr atoms without transcoding audio, with FFmpeg as fallback. Missing artwork and failed embedding now have distinct messages. An integration test checks actual cover bytes, metadata and identical encoded audio. No UI redesign. On-device Spotify compatibility remains to be checked.
+
+## Next update development: direct-first metadata
+
+Public Spotify embed HTML and public track-page HTML (including exposed JSON-LD MusicRecording and Open Graph artwork) are preferred. Existing preview cache is reused. Spotify oEmbed is an artwork-only fallback after direct sources. For incomplete track details, iTunes and then MusicBrainz fill missing fields only, with title/artist and duration consistency checks. No private API, required API key or login is introduced. This change covers the existing music metadata and artwork pipeline, not the planned lyrics or updater features. Public webpage availability and device behavior require live testing.

@@ -47,24 +47,101 @@ final class Music {
         if(title.isEmpty()||artist.isEmpty())return null;
         long ms=e.optLong("duration",e.optLong("durationMs",0));
         String uri=e.optString("uri",""),trackUrl=uri.matches("spotify:track:[A-Za-z0-9]{22}")?"https://open.spotify.com/track/"+uri.substring(14):"";
-        JSONObject t=Video.obj("title",title,"artist",artist,"duration",ms/1000,"album",e.optString("albumName",""),"trackUrl",trackUrl);
+        String album=e.optString("albumName","");
+        if(album.isEmpty())for(String k:Arrays.asList("album","albumOfTrack")){
+            JSONObject a=e.optJSONObject(k);if(a!=null&&!a.optString("name","").isEmpty()){album=a.optString("name");break;}
+        }
+        JSONObject t=Video.obj("title",title,"artist",artist,"duration",ms/1000,"album",album,"trackUrl",trackUrl);
         String image=entityArtwork(e);
         if(!image.isEmpty())t.put("artwork",image);
         return t;
     }
-    static JSONObject inspect(String url,Engine.Task task)throws Exception{
-        String path=URI.create(url).getPath(); JSONObject e=entity(get("https://open.spotify.com/embed"+path,task));
-        JSONArray tracks=new JSONArray();boolean single=path.startsWith("/track/");
-        if(single){JSONObject t=track(e);if(t!=null){t.put("trackUrl",url);tracks.put(t);}}else{
-            JSONArray items=e.optJSONArray("trackList");if(items!=null)for(int i=0;i<Math.min(items.length(),500);i++){JSONObject item=items.optJSONObject(i);if(item==null||item.optBoolean("isPlayable",true)==false)continue;JSONObject t=track(item);if(t!=null)tracks.put(t);}
+    private static boolean needsDetails(JSONObject t){return t.optLong("duration")<=0||t.optString("album").isEmpty();}
+    private static boolean sameTrack(JSONObject a,JSONObject b){
+        return b!=null&&!norm(a.optString("title")).isEmpty()&&norm(a.optString("title")).equals(norm(b.optString("title")))
+            &&!norm(a.optString("artist")).isEmpty()&&norm(a.optString("artist")).equals(norm(b.optString("artist")));
+    }
+    private static void mergeMissing(JSONObject target,JSONObject from)throws JSONException{
+        if(!sameTrack(target,from))return;
+        long known=target.optLong("duration"),candidate=from.optLong("duration");
+        if(known>0&&candidate>0&&Math.abs(known-candidate)>Math.max(8,known/20))return;
+        if(known<=0&&candidate>0)target.put("duration",candidate);
+        if(target.optString("album").isEmpty()&&!from.optString("album").isEmpty())target.put("album",from.optString("album"));
+        if(target.optString("artwork").isEmpty()&&artworkUrl(from.optString("artwork")))target.put("artwork",from.optString("artwork"));
+    }
+    private static String nameOf(Object v){
+        if(v instanceof JSONObject)return ((JSONObject)v).optString("name","").trim();
+        if(v instanceof JSONArray){JSONArray a=(JSONArray)v;return a.length()==0?"":nameOf(a.opt(0));}
+        return v instanceof String?((String)v).trim():"";
+    }
+    private static JSONObject recording(Object node,int depth)throws Exception{
+        if(node==null||depth>4)return null;
+        if(node instanceof JSONArray){
+            JSONArray a=(JSONArray)node;for(int i=0;i<Math.min(a.length(),50);i++){JSONObject found=recording(a.opt(i),depth+1);if(found!=null)return found;}return null;
         }
-        if(tracks.length()==0)throw new IOException("Spotify did not provide usable song details. Try an individual public track link.");
-        String title=single?tracks.getJSONObject(0).getString("title"):e.optString("title",e.optString("name","Spotify collection"));
-        String artwork=entityArtwork(e);
+        if(!(node instanceof JSONObject))return null;
+        JSONObject j=(JSONObject)node;
+        if("MusicRecording".equals(j.optString("@type"))||"https://schema.org/MusicRecording".equals(j.optString("@type"))){
+            String title=j.optString("name","").trim(),artist=nameOf(j.opt("byArtist"));
+            if(title.isEmpty()||artist.isEmpty())return null;
+            long duration=0;
+            try{duration=java.time.Duration.parse(j.optString("duration")).getSeconds();}catch(Exception ignored){}
+            return Video.obj("title",title,"artist",artist,"album",nameOf(j.opt("inAlbum")),"duration",Math.max(0,duration),"artwork",imageNode(j.opt("image"),0));
+        }
+        return recording(j.opt("@graph"),depth+1);
+    }
+    static JSONObject publicTrack(String html)throws Exception{
+        // Read only the publicly returned HTML and its structured metadata, not private endpoints.
+        try{JSONObject t=track(entity(html));if(t!=null)return t;}catch(Exception ignored){}
+        Matcher m=Pattern.compile("(?is)<script\\b([^>]*)>(.*?)</script>").matcher(html);
+        while(m.find())if("application/ld+json".equalsIgnoreCase(attribute(m.group(1),"type"))){
+            try{JSONObject t=recording(new JSONTokener(m.group(2)).nextValue(),0);if(t!=null)return t;}catch(Exception ignored){}
+        }
+        return null;
+    }
+    private static String publicPage(String url,Engine.Task task)throws InterruptedException{
+        try{return get(url,task);}catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();return "";}
+    }
+    static JSONObject inspect(String url,Engine.Task task)throws Exception{
+        String path=URI.create(url).getPath();boolean single=path.startsWith("/track/");
+        JSONObject e=null;Exception embedError=null;
+        try{e=entity(get("https://open.spotify.com/embed"+path,task));}
+        catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();embedError=ex;}
+        JSONArray tracks=new JSONArray();
+        String artwork=e==null?"":entityArtwork(e);
+        if(single){
+            JSONObject t=e==null?null:track(e);
+            if(t==null||needsDetails(t)||artwork.isEmpty()){
+                String html=publicPage(url,task);
+                JSONObject page=publicTrack(html);
+                if(t==null)t=page;else mergeMissing(t,page);
+                if(artwork.isEmpty())artwork=ogArtwork(html);
+            }
+            if(t!=null){
+                t.put("trackUrl",url);
+                t.put("directDetailsChecked",true);
+                if(artwork.isEmpty())artwork=t.optString("artwork");
+                tracks.put(t);
+            }
+        }else if(e!=null){
+            JSONArray items=e.optJSONArray("trackList");
+            if(items!=null)for(int i=0;i<Math.min(items.length(),500);i++){
+                JSONObject item=items.optJSONObject(i);if(item==null||!item.optBoolean("isPlayable",true))continue;
+                JSONObject t=track(item);if(t!=null)tracks.put(t);
+            }
+            if(artwork.isEmpty())artwork=ogArtwork(publicPage(url,task));
+        }
+        if(tracks.length()==0){
+            if(embedError!=null&&e==null&&!single)throw embedError;
+            throw new IOException("Spotify did not provide usable song details. Try an individual public track link.");
+        }
+        // oEmbed is an API: only use it after direct webpage sources are exhausted.
         if(artwork.isEmpty())artwork=oembedArtwork(url,task);
-        if(single&&artwork.isEmpty())artwork=pageArtwork(url,task);
-        JSONArray options=new JSONArray();for(int i=0;i<tracks.length();i++){
-            JSONObject t=tracks.getJSONObject(i);if(single&&!artwork.isEmpty()&&t.optString("artwork").isEmpty())t.put("artwork",artwork);
+        String title=single?tracks.getJSONObject(0).getString("title"):e.optString("title",e.optString("name","Spotify collection"));
+        JSONArray options=new JSONArray();
+        for(int i=0;i<tracks.length();i++){
+            JSONObject t=tracks.getJSONObject(i);
+            if(single&&!artwork.isEmpty()&&t.optString("artwork").isEmpty())t.put("artwork",artwork);
             options.put(Video.obj("selector","bestaudio/best","mode","music","label",t.getString("title"),"detail",t.getString("artist"),"ext","","bytes",0,"track",t));
         }
         if(options.length()>1)options.put(Video.obj("mode","batch","label","Download all "+options.length()+" listed tracks","detail","Queued individually","ext","","bytes",0));
@@ -78,15 +155,51 @@ final class Music {
         if(apple)lastApple=android.os.SystemClock.elapsedRealtime();else lastMB=android.os.SystemClock.elapsedRealtime();
     }
     static void enrich(JSONObject t,Engine.Task task)throws Exception{
-        if(t.optLong("duration")>0)return;
+        if(!needsDetails(t))return;
+        String url=t.optString("trackUrl");
+        if(!t.optBoolean("directDetailsChecked")&&url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}")){
+            try{mergeMissing(t,track(entity(get("https://open.spotify.com/embed"+URI.create(url).getPath(),task))));}
+            catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
+            if(needsDetails(t))mergeMissing(t,publicTrack(publicPage(url,task)));
+            t.put("directDetailsChecked",true);
+        }
+        if(!needsDetails(t))return;
         String title=t.getString("title"),artist=t.getString("artist");
-        try{rateLimit(true);JSONArray hits=new JSONObject(get("https://itunes.apple.com/search?entity=song&limit=5&term="+enc(artist+" "+title),task)).optJSONArray("results");
-            if(hits!=null)for(int i=0;i<hits.length();i++){JSONObject h=hits.optJSONObject(i);if(h!=null&&norm(h.optString("trackName")).equals(norm(title))&&norm(h.optString("artistName")).equals(norm(artist))&&h.optLong("trackTimeMillis")>0){t.put("duration",h.getLong("trackTimeMillis")/1000);if(t.optString("album").isEmpty())t.put("album",h.optString("collectionName"));return;}}
-        }catch(InterruptedException ex){throw ex;}catch(Exception ignored){}
-        try{rateLimit(false);String q=title.replaceAll("[^\\p{L}\\p{N} ]"," ")+" AND artist:"+artist.replaceAll("[^\\p{L}\\p{N} ]"," ");
+        // Only missing fields are enriched. Never overwrite direct source metadata.
+        try{
+            rateLimit(true);task.check();
+            JSONArray hits=new JSONObject(get("https://itunes.apple.com/search?entity=song&limit=5&term="+enc(artist+" "+title),task)).optJSONArray("results");
+            if(hits!=null){
+                ArrayList<JSONObject> matches=new ArrayList<>();
+                long known=t.optLong("duration");
+                for(int i=0;i<hits.length();i++){
+                    JSONObject h=hits.optJSONObject(i);if(h==null||!norm(h.optString("trackName")).equals(norm(title))||!norm(h.optString("artistName")).equals(norm(artist)))continue;
+                    long duration=h.optLong("trackTimeMillis")/1000;
+                    if(duration>0&&(known<=0||Math.abs(known-duration)<=Math.max(8,known/20)))matches.add(h);
+                }
+                if(!matches.isEmpty()){
+                    long duration=matches.get(0).optLong("trackTimeMillis")/1000;String album=matches.get(0).optString("collectionName");
+                    boolean consistentDuration=true,consistentAlbum=!album.isEmpty();
+                    for(JSONObject h:matches){if(Math.abs(duration-h.optLong("trackTimeMillis")/1000)>Math.max(8,duration/20))consistentDuration=false;if(!norm(album).equals(norm(h.optString("collectionName"))))consistentAlbum=false;}
+                    if(known<=0&&consistentDuration)t.put("duration",duration);
+                    if(t.optString("album").isEmpty()&&consistentAlbum&&consistentDuration)t.put("album",album);
+                }
+            }
+        }catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
+        if(t.optLong("duration")>0)return;
+        try{
+            rateLimit(false);task.check();String q=title.replaceAll("[^\\p{L}\\p{N} ]"," ")+" AND artist:"+artist.replaceAll("[^\\p{L}\\p{N} ]"," ");
             JSONArray hits=new JSONObject(get("https://musicbrainz.org/ws/2/recording/?fmt=json&limit=5&query="+enc(q),task)).optJSONArray("recordings");
-            if(hits!=null)for(int i=0;i<hits.length();i++){JSONObject h=hits.optJSONObject(i);if(h==null||!norm(h.optString("title")).equals(norm(title)))continue;JSONArray ac=h.optJSONArray("artist-credit");JSONObject a=ac==null?null:ac.optJSONObject(0);if(a!=null&&norm(a.optString("name")).equals(norm(artist))&&h.optLong("length")>0){t.put("duration",h.getLong("length")/1000);return;}}
-        }catch(InterruptedException ex){throw ex;}catch(Exception ignored){}
+            long duration=0;boolean consistent=true;
+            if(hits!=null)for(int i=0;i<hits.length();i++){
+                JSONObject h=hits.optJSONObject(i);if(h==null||!norm(h.optString("title")).equals(norm(title)))continue;
+                JSONArray ac=h.optJSONArray("artist-credit");JSONObject a=ac==null?null:ac.optJSONObject(0);
+                if(a==null||!norm(a.optString("name")).equals(norm(artist))||h.optLong("length")<=0)continue;
+                long next=h.optLong("length")/1000;
+                if(duration==0)duration=next;else if(Math.abs(duration-next)>Math.max(8,duration/20))consistent=false;
+            }
+            if(duration>0&&consistent)t.put("duration",duration);
+        }catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
     }
     static boolean artworkUrl(String value) {
         return value!=null&&value.matches("https://(?:i\\.scdn\\.co|image-cdn-(?:ak|fa)\\.spotifycdn\\.com)/image/[A-Za-z0-9]{12,128}");
@@ -119,7 +232,7 @@ final class Music {
     }
     private static String oembedArtwork(String url,Engine.Task task)throws InterruptedException {
         try{String a=new JSONObject(get("https://open.spotify.com/oembed?url="+enc(url),task)).optString("thumbnail_url");return artworkUrl(a)?a:"";}
-        catch(InterruptedException ex){throw ex;}catch(Exception ex){return "";}
+        catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();return "";}
     }
     private static String attribute(String tag,String key) {
         Matcher m=Pattern.compile("(?i)(?:^|\\s)"+key+"\\s*=\\s*([\\\"'])(.*?)\\1",Pattern.DOTALL).matcher(tag);
@@ -170,14 +283,15 @@ final class Music {
         String url=track.optString("trackUrl"),art=track.optString("artwork");
         if(artworkUrl(art)){tried.add(art);File f=downloadArtwork(art,folder,task);if(f!=null)return f;}
         if(!url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}"))return null;
-        art=oembedArtwork(url,task);
-        if(artworkUrl(art)&&tried.add(art)){File f=downloadArtwork(art,folder,task);if(f!=null)return f;}
         try{
             JSONObject e=entity(get("https://open.spotify.com/embed"+URI.create(url).getPath(),task));
             art=entityArtwork(e);
             if(artworkUrl(art)&&tried.add(art)){File f=downloadArtwork(art,folder,task);if(f!=null)return f;}
-        }catch(InterruptedException ex){throw ex;}catch(Exception ignored){}
+        }catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
         art=pageArtwork(url,task);
+        if(artworkUrl(art)&&tried.add(art)){File f=downloadArtwork(art,folder,task);if(f!=null)return f;}
+        // Public API fallback comes after known artwork and both public webpages.
+        art=oembedArtwork(url,task);
         if(artworkUrl(art)&&tried.add(art))return downloadArtwork(art,folder,task);
         return null;
     }
