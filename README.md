@@ -86,3 +86,7 @@ Transient network failures can be retried twice with short increasing delays; ex
 
 ### Next UI and lyrics improvements
 Custom LinkDrop quality sheet replaces the native Android select; all 15 choices remain, with explicit format and bitrate, separate FLAC conversion and honest source-quality explanation. Tap the download title/artwork to inspect progress and saved extras. Completion notifications are sent per finished item when Android permits them. Lyrics retrieval checks file tags first, then a matched LRCLIB record or search fallback, and reads embedded lyrics back for verification. MP3 uses ID3v2.3 USLT/SYLT; MP4 and Vorbis formats use their native fields plus synced tags. Sidecar availability and embedding results are reported separately. Actual music-player compatibility requires device testing.
+
+## v1.2.5 stable release
+
+Android versionCode 10. Includes the redesigned quality sheet, per-download timeline, background completion notifications and improved lyrics verification. The release is signed using the configured permanent key and ships update.json plus the APK checksum. Older test-key installations must migrate once to the permanent signing certificate; Android does not accept an in-place update signed by a different key. Pushes to main do not build; the release/v1.2.5 branch triggers the explicitly authorized stable release.
