@@ -44,8 +44,8 @@ final class Transfers {
         ctx.getSharedPreferences("downloads",0).edit().putString("rows",rows.toString()).commit();
     }
     private static JSONObject newJob(JSONObject media,JSONObject option) throws JSONException {
-        return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):media.getString("title"),
-            "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):media.optString("thumbnail"));
+        return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):option.optString("itemTitle",media.getString("title")),
+            "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):option.optString("itemThumbnail",media.optString("thumbnail")));
     }
     private static JSONObject duplicate(JSONObject candidate){
         JSONObject option=candidate.optJSONObject("option");if(option==null)return null;
@@ -94,7 +94,7 @@ final class Transfers {
     }
     static synchronized boolean retry(Context ctx,String id) {
         JSONObject j=get(id);
-        if (j==null||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
+        if (j==null||j.optString("url").equals("local:whatsapp")||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
         put(j,"state","queued"); j.remove("message");j.remove("assets");j.remove("summary"); save(ctx); return true;
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
@@ -118,6 +118,13 @@ final class Transfers {
     }
     static synchronized void assets(Context ctx,String id,JSONObject report){
         JSONObject j=get(id);if(j==null)return;put(j,"assets",report);save(ctx);
+    }
+    static synchronized void addSavedStatus(Context ctx,String id,String title,String mime,Uri uri,long bytes)throws JSONException{
+        init(ctx);String jobId="status-"+id;JSONObject existing=get(jobId);
+        JSONObject option=Video.obj("mode",mime.startsWith("video/")?"statusVideo":"statusPhoto","label","Original","platform","whatsapp","selector",id);
+        if(existing==null){rows.put(Video.obj("id",jobId,"title",title,"url","local:whatsapp","channel","","option",option,"state","done","time",System.currentTimeMillis(),"uri",uri.toString(),"summary",Video.obj("downloaded",DownloadStats.size(bytes)),"thumbnail",""));}
+        else{put(existing,"state","done");put(existing,"uri",uri.toString());existing.remove("message");}
+        save(ctx);
     }
     static synchronized void uri(Context ctx,String id,Uri uri) {
         JSONObject j=get(id); if (uri==null) j.remove("uri"); else put(j,"uri",uri.toString()); save(ctx);

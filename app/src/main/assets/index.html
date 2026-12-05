@@ -3,35 +3,41 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self' https://i.ytimg.com https://i.scdn.co https://image-cdn-ak.spotifycdn.com https://image-cdn-fa.spotifycdn.com; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Linkdrop</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script>
+<title>Linkdrop</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script><script src="status.js" defer></script><script src="social.js" defer></script>
 </head>
 <body>
-<header class="mast"><div class="mast-inner"><div class="wordmark"><span class="brandmark" data-icon="drop"></span>Linkdrop<span class="brand-dot" aria-hidden="true">.</span></div><div class="mast-actions"><button class="iconbtn" id="quickUpdates" aria-label="App updates"><i data-icon="refresh"></i><span class="update-dot" id="quickUpdateDot" hidden></span></button><button class="iconbtn" id="help" aria-label="How to use Linkdrop" data-icon="help"></button></div></div></header>
+<header class="mast"><div class="mast-inner"><div class="wordmark"><img class="brandmark" src="brands/linkdrop.png" alt="">Linkdrop<span class="brand-dot" aria-hidden="true">.</span></div><div class="mast-actions"><button class="iconbtn" id="quickUpdates" aria-label="App updates"><i data-icon="refresh"></i><span class="update-dot" id="quickUpdateDot" hidden></span></button><button class="iconbtn" id="help" aria-label="How to use Linkdrop" data-icon="help"></button></div></div></header>
 <main>
 <section id="capture">
 <div id="intro" class="hero">
 <div class="record" aria-hidden="true"><div class="groove"></div><span class="hub" data-icon="down"></span></div>
-<div class="hero-text"><h1>Save from<br><em>your link.</em></h1><p>Paste or share a YouTube or Spotify link.</p></div>
+<div class="hero-text"><h1>Save from<br><em>your link.</em></h1><p>Paste or share a link from your favorite platform.</p></div>
 </div>
 <form id="linkform" class="linkbox">
 <label for="link">Media link</label>
-<div class="inputrow"><span data-icon="link" aria-hidden="true"></span><input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste a YouTube or Spotify link" enterkeyhint="go"><button id="paste" type="button" class="paste">Paste</button></div>
+<div class="inputrow"><span data-icon="link" aria-hidden="true"></span><input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste a media link" enterkeyhint="go"><button id="paste" type="button" class="paste">Paste</button></div>
 <button id="analyze" type="submit" class="primary"><span>Find formats</span><i data-icon="arrow"></i></button>
 </form>
 <div id="lookup" hidden>
 <div class="sectionhead"><button class="back" id="change" type="button"><i data-icon="left"></i>Change link</button></div>
 <div id="loading" class="feedback" hidden><span class="spinner"></span><h2>Finding formats…</h2><p>Checking available media.</p></div>
 <div id="error" class="feedback" role="alert" hidden><span class="tile warning" data-icon="info"></span><h2>Couldn’t load formats</h2><p id="errText"></p><button class="smallbtn" id="tryLookup">Try again</button></div>
-<div id="result" hidden>
-<div class="media-card"><div class="thumb"><span data-icon="video"></span><img id="thumb" alt="" hidden></div><div><h1 id="videoTitle"></h1><p id="metadata"></p></div></div>
+<div id="socialResult" hidden></div><div id="result" hidden>
+<img id="sourceBrand" class="source-brand" alt="" hidden><div class="media-card"><div class="thumb"><span data-icon="video"></span><img id="thumb" alt="" hidden></div><div><h1 id="videoTitle"></h1><p id="metadata"></p></div></div>
 <div class="sectionhead"><h2>Choose a format</h2></div>
 <div class="switch" role="group" aria-label="Download type"><button id="videoMode" aria-pressed="true"><i data-icon="video"></i>Video</button><button id="audioMode" aria-pressed="false"><i data-icon="audio"></i>Audio</button></div>
 <div class="formathead"><h3>Available quality</h3><span id="count"></span></div>
 <div id="choices" role="radiogroup" aria-label="Quality"></div>
 <div class="downloadbar"><button id="download" class="primary"><span class="withicon"><i data-icon="down"></i><b>Download</b></span><span class="button-detail" id="chosen"></span></button></div>
 </div></div>
-<section id="recents"><div class="sectionhead"><h2>Recent downloads</h2><button id="all" class="textbtn">View all <i data-icon="right"></i></button></div>
+<div id="platformTools" class="platform-tools"><p class="platform-label">Supported platforms</p><div class="platform-logos"><div><img src="brands/youtube.png" alt="Youtube"><span>Youtube</span></div><div><img src="brands/spotify.png" alt="Spotify"><span>Spotify</span></div><div><img src="brands/instagram.png" alt="Instagram"><span>Instagram</span></div><div><img src="brands/x.png" alt="X"><span>X</span></div></div><button class="status-entry" id="openStatus" type="button"><img src="brands/whatsapp.png" alt=""><span><strong>WhatsApp Data Saver</strong><small>Save viewed status photos and videos</small></span><i data-icon="right"></i></button></div><section id="recents"><div class="sectionhead"><h2>Recent downloads</h2><button id="all" class="textbtn">View all <i data-icon="right"></i></button></div>
 <div id="recentList"></div></section>
+</section>
+<section id="statusTool" hidden>
+<div class="sectionhead status-header"><button class="back" id="statusBack"><i data-icon="left"></i> Get link</button><button class="iconbtn" id="statusGuideReplay" title="How it works" aria-label="Open status guide" data-icon="help"></button></div>
+<div id="statusGuide" hidden><div class="pagehead"><h1>How it works<span>.</span></h1><p>WhatsApp Data Saver</p></div><div id="statusGuideArt" class="status-guide-art"><img src="status-guide/step-01.png" alt="Step 1: Open WhatsApp" decoding="async"><svg class="status-connector bend-right" viewBox="0 0 260 100" aria-hidden="true"><path class="status-dashes" d="M130 0 C 230 5, 230 50, 130 65 S 103 82,130 94"/><path class="status-arrow" d="M119 84 L130 96 L141 84"/></svg><img src="status-guide/step-02.png" alt="Step 2: Watch the status fully" decoding="async"><svg class="status-connector bend-left" viewBox="0 0 260 100" aria-hidden="true"><path class="status-dashes" d="M130 0 C 230 5, 230 50, 130 65 S 103 82,130 94"/><path class="status-arrow" d="M119 84 L130 96 L141 84"/></svg><img src="status-guide/step-03.png" alt="Step 3: Return to LinkDrop" decoding="async"><svg class="status-connector bend-right" viewBox="0 0 260 100" aria-hidden="true"><path class="status-dashes" d="M130 0 C 230 5, 230 50, 130 65 S 103 82,130 94"/><path class="status-arrow" d="M119 84 L130 96 L141 84"/></svg><img src="status-guide/step-04.png" alt="Step 4: Refresh or reopen" decoding="async"></div><button class="primary" id="statusGetStarted">Get started<i data-icon="arrow"></i></button></div>
+<div id="statusPermission" hidden class="feedback"><img class="status-brand-large" src="brands/whatsapp.png" alt=""><h2>Allow status folder access</h2><p>Choose WhatsApp / Media (or its .Statuses folder). LinkDrop reads only available status photos and videos.</p><button class="primary" id="statusPick">Choose folder<i data-icon="folder"></i></button><button class="smallbtn" id="statusOpenWhatsApp">Open WhatsApp</button></div>
+<div id="statusGallery" hidden><div class="pagehead"><h1>Status Saver<span>.</span></h1><p id="statusCount">Available media</p></div><div class="status-actions"><button class="smallbtn" id="statusRefresh"><i data-icon="refresh"></i> Refresh</button><button class="smallbtn" id="statusChange">Change folder</button></div><div class="switch" id="statusFilters"><button data-status-filter="all" aria-pressed="true">All</button><button data-status-filter="photo" aria-pressed="false">Photos</button><button data-status-filter="video" aria-pressed="false">Videos</button></div><button class="primary" id="statusSaveAll" hidden>Save all<i data-icon="down"></i></button><div id="statusGrid" class="status-grid"></div><div id="statusEmpty" class="feedback" hidden><h2>No statuses found</h2><p>View the status in WhatsApp, return to LinkDrop and refresh. Only media available in the selected folder can appear.</p><button class="smallbtn" id="statusEmptyWhatsApp">Open WhatsApp</button></div></div><p id="statusMessage" class="status-message" role="status" aria-live="polite"></p>
 </section>
 <section id="library" hidden><div class="pagehead"><h1>Downloads<span>.</span></h1><p><i data-icon="folder"></i> Downloads / Linkdrop</p></div><div id="allList" aria-live="off"></div></section>
 <section id="updates" hidden>

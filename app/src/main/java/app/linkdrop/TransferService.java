@@ -125,6 +125,15 @@ public class TransferService extends Service {
             if(folder.getUsableSpace()<32L*1024*1024)throw new IOException("Not enough free storage to start download.");
             update(id,title,"Preparing",-1,true);
             JSONObject o=j.getJSONObject("option");
+            boolean social=Social.isOption(o);
+            File socialFile=null;
+            if(social){
+                update(id,title,"Downloading media",-1,true);
+                socialFile=Social.download(this,operation,j.getString("url"),o,folder,(bytes,total)->{
+                    stats.sample(o.optString("selector"),bytes,total,0,-1,SystemClock.elapsedRealtime());
+                    update(id,title,"Downloading media",total>0?(int)Math.min(100,bytes*100/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());
+                });
+            }
             List<String> args=new ArrayList<>(Arrays.asList("--newline","--progress","--no-simulate","--no-warnings",
                 "--progress-template","download:LD|%(progress._percent_str)s|%(info.vcodec)s|%(progress._speed_str)s|%(progress._downloaded_bytes_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s","--print","post_process:LD_PROCESS %(id)s",
                 "-f",o.getString("selector"),"-o",new File(folder,"media.%(ext)s").getPath()));
@@ -166,8 +175,8 @@ public class TransferService extends Service {
                 }
             };
             String fresh=music?null:Engine.freshInfo(source);
-            boolean completed=false;
-            if(fresh!=null){
+            boolean completed=social;
+            if(!social&&fresh!=null){
                 File info=new File(folder,"lookup.json");
                 try {
                     java.nio.file.Files.write(info.toPath(),fresh.getBytes(java.nio.charset.StandardCharsets.UTF_8));
@@ -196,8 +205,8 @@ public class TransferService extends Service {
             }
             operation.check();
             File[] outputs=folder.listFiles(f -> f.isFile()&&f.getName().matches("media\\.[A-Za-z0-9]{1,8}")&&f.length()>0);
-            if (outputs==null||outputs.length!=1) throw new IOException("The media file could not be finalized.");
-            File file=outputs[0];
+            if (!social&&(outputs==null||outputs.length!=1)) throw new IOException("The media file could not be finalized.");
+            File file=social?socialFile:outputs[0];
             stats.transferred(file.length(),SystemClock.elapsedRealtime());
             if(music){
                 String quality=o.optString("quality","mp3-320");
@@ -249,9 +258,10 @@ public class TransferService extends Service {
             }
             String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
-            boolean audio=!o.getString("mode").equals("video");
+            boolean image=social&&(o.optString("mode").equals("socialPhoto")||o.optString("mode").equals("socialGif"));
+            boolean audio=social?o.optString("mode").equals("socialAudio"):!o.getString("mode").equals("video");
             if (audio && ext.equals("webm")) mime="audio/webm";
-            if (mime==null || audio && !mime.startsWith("audio/")) mime=audio?(ext.equals("m4a")?"audio/mp4":"audio/"+ext):"video/"+ext;
+            if (mime==null || audio && !mime.startsWith("audio/")) mime=image?(ext.equals("jpg")?"image/jpeg":"image/"+ext):audio?(ext.equals("m4a")?"audio/mp4":"audio/"+ext):"video/"+ext;
             String safe=title.replaceAll("[\\p{Cntrl}\\\\/:*?\"<>|]","_").trim();
             if(safe.isEmpty()) safe="YouTube";
             if(safe.length()>90) safe=safe.substring(0,safe.offsetByCodePoints(0,Math.min(75,safe.codePointCount(0,safe.length()))));
@@ -280,6 +290,7 @@ public class TransferService extends Service {
                 pending=null;
                 stem=actualName;
             }
+            if((social||SocialUrl.supported(j.optString("url")))&&!o.optString("caption").isEmpty())try{saveAsset(stem+".txt","text/plain",o.optString("caption").getBytes(java.nio.charset.StandardCharsets.UTF_8));}catch(Exception ex){warning+="Caption could not be saved. ";}
             // Audio is already safely committed. Independently save each optional file.
             if(music&&extras!=null){
                 if(lyrics!=null){

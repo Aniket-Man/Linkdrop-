@@ -10,6 +10,7 @@ final class Video {
     static String url(String input) {
         if (input==null || input.length()>16384) return null;
         String music=Music.url(input);if(music!=null)return music;
+        String social=SocialUrl.normalize(input);if(social!=null)return social;
         Matcher links=LINK.matcher(input);
         while (links.find()) {
             String text=links.group().replaceAll("[.,!?)\\]\\u0022]+$","");
@@ -108,9 +109,10 @@ final class Video {
         List<JSONObject> v=new ArrayList<>(uniqueV.values()),a=new ArrayList<>(uniqueA.values());
         Comparator<JSONObject> byQuality=Comparator.comparingInt((JSONObject f)->f.optInt("rank")).thenComparingInt(f->f.optInt("fps")).reversed();
         v.sort(byQuality); a.sort(byQuality);
-        String id=url.substring(url.length()-11);
-        return obj("url",url,"title",raw.optString("title","YouTube video"),"channel",raw.optString("channel",raw.optString("uploader","")),
-            "duration",raw.optInt("duration",0),"thumbnail","https://i.ytimg.com/vi/"+id+"/mqdefault.jpg",
+        boolean social=SocialUrl.supported(url);
+        String preview=social?Social.thumb(raw.optString("thumbnail")):"https://i.ytimg.com/vi/"+url.substring(url.length()-11)+"/mqdefault.jpg";
+        return obj("url",url,"title",raw.optString("title",social?"Video post":"YouTube video"),"channel",raw.optString("channel",raw.optString("uploader","")),
+            "duration",raw.optInt("duration",0),"thumbnail",preview,
             "video",new JSONArray(v),"audio",new JSONArray(a));
     }
 }

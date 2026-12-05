@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a signed APK with the Android SDK command-line tools and a JDK."""
 import io, json, stat
-import argparse, hashlib, os, shutil, subprocess, tempfile, urllib.request, zipfile
+import argparse, hashlib, os, shutil, subprocess, tempfile, urllib.request, zipfile, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,17 +34,44 @@ def fetch(name):
         tmp.replace(file)
     return file
 
+def gallery_runtime(directory):
+    wheels=directory/'gallery-wheels'
+    wheels.mkdir()
+    run([sys.executable,'-m','pip','download','--no-deps','--require-hashes','--only-binary=:all:','--platform','any','--implementation','py','--abi','none','--python-version','3.11','-r',ROOT/'tools/gallery-requirements.txt','-d',wheels])
+    runtime=directory/'gallery-runtime.zip'
+    with zipfile.ZipFile(runtime,'w',zipfile.ZIP_DEFLATED) as out:
+        names=set()
+        for wheel in sorted(wheels.glob('*.whl')):
+            with zipfile.ZipFile(wheel) as z:
+                for entry in z.infolist():
+                    if entry.is_dir(): continue
+                    name=entry.filename
+                    if name.startswith('/') or '..' in Path(name).parts or name in names: raise ValueError('Unexpected gallery wheel entry: '+name)
+                    names.add(name)
+                    out.writestr(name,z.read(entry))
+        for required in ('gallery_dl/__main__.py','requests/__init__.py','certifi/cacert.pem','urllib3/__init__.py'):
+            if required not in names: raise ValueError('Missing gallery module: '+required)
+    return runtime
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument('--abi',default='arm64-v8a',choices=['arm64-v8a','x86_64','armeabi-v7a','x86'])
     args.add_argument('--output',type=Path)
+    args.add_argument('--allow-missing-guide-art',action='store_true',help='Developer compilation check only; never publish.')
     options = args.parse_args()
+    guide_hashes=['dd5af6da52b06a37a9c26e160a8be446b5fc903cd733cd87cc61c012cf440c8e','180a639de0611f4e20e433543a2078fe939dfcebd60160244ba3cd07ef674535','cc083974fb45d29f4a2dfd65a7346df419ff9cacc3d6c28e639e995b8c9031b4','1329bfb6d70f89c27d72014ec68ef03d38bf4eb5fc6f80f355349614ac811249']
+    for i,expected in enumerate(guide_hashes,1):
+        art=SRC/'assets'/'status-guide'/f'step-{i:02}.png'
+        if not art.is_file():
+            if options.allow_missing_guide_art: print('DEVELOPMENT CHECK: missing '+str(art)); continue
+            raise ValueError('Install exact original guide assets before building: '+str(art))
+        if digest(art)!=expected: raise ValueError('Original guide image changed: '+str(art))
     sdk = Path(os.environ.get('ANDROID_HOME') or os.environ['ANDROID_SDK_ROOT'])
     bt = sdk/'build-tools'/'36.0.0'
     platform = sdk/'platforms'/'android-35'/'android.jar'
     java = Path(os.environ['JAVA_HOME'])/'bin'
     CACHE.mkdir(exist_ok=True)
-    output = options.output or ROOT/'build'/('Linkdrop-1.3.3-'+options.abi+'.apk')
+    output = options.output or ROOT/'build'/('Linkdrop-1.4.0-dev-'+options.abi+'.apk')
     output = output.resolve()
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
@@ -66,6 +93,7 @@ def main():
             for license_file in sorted((ROOT/'licenses').glob('*.txt')):
                 apk.write(license_file,'assets/licenses/'+license_file.name)
             apk.write(fetch('mutagen.whl'),'assets/mutagen.whl',compress_type=zipfile.ZIP_STORED)
+            apk.write(gallery_runtime(w),'assets/gallery-runtime.zip',compress_type=zipfile.ZIP_STORED)
             extractor = fetch('yt-dlp')
             with zipfile.ZipFile(extractor) as z:
                 if not any('yt_dlp_ejs/' in name for name in z.namelist()):

@@ -115,3 +115,6 @@ Cancel actions use an in-app confirmation instead of WebView window.confirm. Act
 
 ## v1.3.3
 Removed the fixed two-minute application cooldown and time-based conservative transfer mode. Individual access/verification errors fail only the affected job. An explicit server 429 stops unstarted queued work with a manual-retry message rather than imposing a timer or automatically resubmitting blocked requests. Network-only retry and existing request concurrency/pacing are retained. Previously queued downloads are picked up normally when the updated app starts.
+
+## 1.4.0 development branch
+Adds Instagram and X post adapters (gallery-dl direct public media and yt-dlp video fallback), local WhatsApp status saver with read-only folder permission, first-visit illustrated guide with curved animated connectors, and actual platform PNGs. WhatsApp media must already be available in a user-authorized folder. The new icon is cropped from the supplied brand artwork. The four exact original PNG assets must be added from the companion assets ZIP before making a distributable build. Live extraction, Android 16 folder access, thumbnails, and licensing are release gates. No stable release is published from this branch.
