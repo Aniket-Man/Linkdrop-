@@ -22,7 +22,7 @@ const jobs=[
    const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.addInitScript(initial=>{
-    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.2.6',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
+    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.2.7',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
    },jobs);
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.locator('#navLib').click();

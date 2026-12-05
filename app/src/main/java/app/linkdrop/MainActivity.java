@@ -26,6 +26,7 @@ public class MainActivity extends Activity {
     private final ExecutorService pool=Executors.newFixedThreadPool(3);
     private int generation;
     private volatile JSONObject offeredUpdate;
+    private final java.util.Set<String> repairing=new java.util.HashSet<>();
     private boolean updateChecking,updateOnOpen;
     private final ExecutorService updatePool=Executors.newSingleThreadExecutor();
     // UI-thread-only cache of display choices, never signed media URLs.
@@ -205,7 +206,7 @@ public class MainActivity extends Activity {
             try{JSONObject result=UpdateManager.check(this);offeredUpdate=result;
                 UpdateManager.prefs(this).edit().putLong("lastUpdateCheck",System.currentTimeMillis()).apply();
                 runOnUiThread(()->{updateChecking=false;if(result!=null){js("showUpdate("+result+")");if(!manual)UpdateManager.notifyAvailable(this,result);}else js("noUpdate()");});
-            }catch(Exception ex){runOnUiThread(()->{updateChecking=false;offeredUpdate=null;String reason=ex.getMessage();if(reason==null||reason.contains("https://")||reason.length()>180)reason="Connection or release verification failed";js("updateStatus("+JSONObject.quote("Update check failed: "+reason)+")");});}
+            }catch(Exception ex){runOnUiThread(()->{updateChecking=false;offeredUpdate=null;String reason=ex.getMessage();if(reason==null||reason.contains("https://")||reason.length()>180)reason="Connection or release verification failed";js("updateFailed("+JSONObject.quote("Update check failed: "+reason)+")");});}
         });
     }
     public class Bridge {
@@ -241,6 +242,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}
         @JavascriptInterface public void cancel(String id){runOnUiThread(()->startTransfers(id));}
         @JavascriptInterface public void retry(String id){runOnUiThread(()->{if(Transfers.retry(MainActivity.this,id))startTransfers(null);});}
+        @JavascriptInterface public void repairLyrics(String id){runOnUiThread(()->{
+            if(!repairing.add(id))return;
+            pool.submit(()->{try{LyricsRepair.repair(getApplicationContext(),id);runOnUiThread(()->{message("Lyrics repaired. Original audio retained.");js("refreshJobs()");});}
+            catch(Exception e){runOnUiThread(()->message("Repair failed: "+(e.getMessage()==null?"Could not read or write audio":e.getMessage())));}
+            finally{runOnUiThread(()->{repairing.remove(id);js("repairFinished()");});}});
+        });}
         @JavascriptInterface public void open(String id){runOnUiThread(()->openFile(id));}
     }
     @Override public void onBackPressed() {

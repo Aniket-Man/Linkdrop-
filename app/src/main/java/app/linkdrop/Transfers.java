@@ -95,6 +95,9 @@ final class Transfers {
         JSONObject j=get(id); if (j==null) return;
         put(j,"state",state); put(j,"message",message); if(!"active".equals(state))progress.remove(id); save(ctx);
     }
+    static synchronized void repaired(Context ctx,String id,Uri uri,JSONObject report){
+        JSONObject j=get(id);if(j==null)return;put(j,"uri",uri.toString());put(j,"assets",report);put(j,"message","Lyrics repaired in a new copy. Original audio retained.");save(ctx);
+    }
     static synchronized void summary(Context ctx,String id,JSONObject summary){
         JSONObject j=get(id);if(j!=null){put(j,"summary",summary);save(ctx);}
     }
