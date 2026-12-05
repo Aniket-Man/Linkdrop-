@@ -27,7 +27,9 @@ public class MainActivity extends Activity {
     private int generation;
     private volatile JSONObject offeredUpdate;
     private final java.util.Set<String> repairing=new java.util.HashSet<>();
-    private boolean updateChecking,updateOnOpen;
+    private boolean updateChecking,updateOnOpen,updateDownloading;
+    private java.util.concurrent.atomic.AtomicBoolean updateCancel;
+    private boolean openedUpdates;
     private final ExecutorService updatePool=Executors.newSingleThreadExecutor();
     // UI-thread-only cache of display choices, never signed media URLs.
     private static final long CACHE_TTL_MS=120_000L;
@@ -103,7 +105,7 @@ public class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
         });
         if(state==null) accept(getIntent());
-        else {incoming=state.getString("url");openedDownloads=state.getBoolean("downloads");}
+        else {incoming=state.getString("url");openedDownloads=state.getBoolean("downloads");openedUpdates=state.getBoolean("updates");}
         UpdateManager.schedule(this);
         web.loadUrl(ORIGIN);
     }
@@ -115,9 +117,9 @@ public class MainActivity extends Activity {
             CharSequence text=intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
             if(text==null && intent.getClipData()!=null && intent.getClipData().getItemCount()>0)
                 text=intent.getClipData().getItemAt(0).getText();
-            incoming=text==null?"":text.toString(); openedDownloads=false;
-        } else if ("app.linkdrop.DOWNLOADS".equals(intent.getAction())) {openedDownloads=true;openedJob=intent.getStringExtra("jobId");}
-        else if(UpdateManager.ACTION.equals(intent.getAction())){updateOnOpen=true;if(ready){updateOnOpen=false;js("openUpdates()");checkUpdates(true);}}
+            incoming=text==null?"":text.toString(); openedDownloads=false;openedUpdates=false;
+        } else if ("app.linkdrop.DOWNLOADS".equals(intent.getAction())) {openedDownloads=true;openedUpdates=false;openedJob=intent.getStringExtra("jobId");}
+        else if(UpdateManager.ACTION.equals(intent.getAction())){openedDownloads=false;openedUpdates=true;updateOnOpen=true;if(ready){updateOnOpen=false;js("openUpdates()");restoreUpdate(false);checkUpdates(true);}}
         dispatch();
     }
     private void dispatch() {
@@ -126,10 +128,10 @@ public class MainActivity extends Activity {
             String value=incoming; incoming=null;
             String url=Video.url(value);
             js("incoming("+JSONObject.quote(url==null?"":url)+")");
-        } else if(openedDownloads){js("page('library')");if(openedJob!=null){js("openJob("+JSONObject.quote(openedJob)+")");openedJob=null;}}
+        } else if(openedUpdates){js("openUpdates()");}else if(openedDownloads){js("page('library')");if(openedJob!=null){js("openJob("+JSONObject.quote(openedJob)+")");openedJob=null;}}
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);accept(i);}
-    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("url",lookupUrl);b.putBoolean("downloads",openedDownloads);}
+    @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("url",lookupUrl);b.putBoolean("downloads",openedDownloads);b.putBoolean("updates",openedUpdates);}
     private void inspect(String input) {
         int seq=++generation;
         if(lookup!=null) lookup.cancel();
@@ -194,24 +196,30 @@ public class MainActivity extends Activity {
         } catch(ActivityNotFoundException e){message("No player is available for this format. The file is in Downloads/Linkdrop.");}
         catch(Exception e){Transfers.state(this,id,"failed","The saved file was moved or removed. Download it again.");js("refreshJobs()");}
     }
+    private void restoreUpdate(boolean automatic){
+        if(updateDownloading||updateChecking)return;
+        JSONObject item=UpdateManager.cachedOffer(this);if(item!=null){offeredUpdate=item;js("showUpdate("+item+","+automatic+","+UpdateManager.readyFor(this,item)+")");}
+    }
+    @Override protected void onResume(){super.onResume();if(ready){restoreUpdate(UpdateManager.prefs(this).getBoolean("autoUpdate",true));checkUpdates(false);}}
     private void checkUpdates(boolean manual){
-        if(updateChecking){if(manual)js("updateStatus('Checking for updates…')");return;}
+        if(updateDownloading)return;
+        if(updateChecking){if(manual)js("updateChecking()");return;}
         if(!manual){
             if(!UpdateManager.prefs(this).getBoolean("autoUpdate",true))return;
             long elapsed=System.currentTimeMillis()-UpdateManager.prefs(this).getLong("lastUpdateCheck",0);
             if(elapsed>=0&&elapsed<6*60*60*1000L)return;
         }
-        updateChecking=true;js("updateStatus('Checking for updates…')");
+        updateChecking=true;js("updateChecking()");
         updatePool.submit(()->{
-            try{JSONObject result=UpdateManager.check(this);offeredUpdate=result;
+            try{JSONObject result=UpdateManager.check(this);offeredUpdate=result;UpdateManager.cacheOffer(this,result);
                 UpdateManager.prefs(this).edit().putLong("lastUpdateCheck",System.currentTimeMillis()).apply();
-                runOnUiThread(()->{updateChecking=false;if(result!=null){js("showUpdate("+result+")");if(!manual)UpdateManager.notifyAvailable(this,result);}else js("noUpdate()");});
-            }catch(Exception ex){runOnUiThread(()->{updateChecking=false;offeredUpdate=null;String reason=ex.getMessage();if(reason==null||reason.contains("https://")||reason.length()>180)reason="Connection or release verification failed";js("updateFailed("+JSONObject.quote("Update check failed: "+reason)+")");});}
+                runOnUiThread(()->{updateChecking=false;if(result!=null){js("showUpdate("+result+","+(!manual)+","+UpdateManager.readyFor(this,result)+")");if(!manual)UpdateManager.notifyAvailable(this,result);}else js("noUpdate()");});
+            }catch(Exception ex){runOnUiThread(()->{updateChecking=false;String reason=ex.getMessage();if(reason==null||reason.contains("https://")||reason.length()>180)reason="Connection or release verification failed";js("updateFailed("+JSONObject.quote("Update check failed: "+reason)+")");});}
         });
     }
     public class Bridge {
-        @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();if(Transfers.hasQueued())startTransfers(null);if(updateOnOpen){updateOnOpen=false;js("openUpdates()");checkUpdates(true);}else checkUpdates(false);});}
-        @JavascriptInterface public void tab(String tab){runOnUiThread(()->openedDownloads="library".equals(tab));}
+        @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();if(Transfers.hasQueued())startTransfers(null);if(updateOnOpen){updateOnOpen=false;js("openUpdates()");restoreUpdate(false);checkUpdates(true);}else{restoreUpdate(UpdateManager.prefs(MainActivity.this).getBoolean("autoUpdate",true));checkUpdates(false);}});}
+        @JavascriptInterface public void tab(String tab){runOnUiThread(()->{openedDownloads="library".equals(tab);openedUpdates="updates".equals(tab);});}
         @JavascriptInterface public void inspect(String value){runOnUiThread(()->MainActivity.this.inspect(value));}
         @JavascriptInterface public void clear(){runOnUiThread(()->{generation++;if(lookup!=null)lookup.cancel();media=null;lookupUrl=null;});}
         @JavascriptInterface public void paste(){runOnUiThread(()->{
@@ -226,15 +234,19 @@ public class MainActivity extends Activity {
         });}
         @JavascriptInterface public void download(String group,int index,String quality,String extras){runOnUiThread(()->enqueue(group,index,quality,extras));}
         @JavascriptInterface public String updateSettings(){
-            try{return Video.obj("version",UpdateManager.version(MainActivity.this),"auto",UpdateManager.prefs(MainActivity.this).getBoolean("autoUpdate",true),"notify",UpdateManager.prefs(MainActivity.this).getBoolean("updateNotify",true),"wifi",UpdateManager.prefs(MainActivity.this).getBoolean("wifiOnly",false),"channel",UpdateManager.prefs(MainActivity.this).getString("channel","stable")).toString();}catch(Exception e){return "{}";}
+            try{return Video.obj("version",UpdateManager.version(MainActivity.this),"auto",UpdateManager.prefs(MainActivity.this).getBoolean("autoUpdate",true),"notify",UpdateManager.prefs(MainActivity.this).getBoolean("updateNotify",true),"wifi",UpdateManager.prefs(MainActivity.this).getBoolean("wifiOnly",false),"channel",UpdateManager.prefs(MainActivity.this).getString("channel","stable"),"popupSeen",UpdateManager.prefs(MainActivity.this).getLong("popupSeen",0)).toString();}catch(Exception e){return "{}";}
         }
-        @JavascriptInterface public void setUpdateSettings(String raw){runOnUiThread(()->{try{JSONObject j=new JSONObject(raw);String channel=j.optString("channel").equals("beta")?"beta":"stable";UpdateManager.prefs(MainActivity.this).edit().putBoolean("autoUpdate",j.optBoolean("auto",true)).putBoolean("updateNotify",j.optBoolean("notify",true)).putBoolean("wifiOnly",j.optBoolean("wifi")).putString("channel",channel).apply();offeredUpdate=null;UpdateManager.schedule(MainActivity.this);}catch(Exception ignored){}});}
+        @JavascriptInterface public void setUpdateSettings(String raw){runOnUiThread(()->{try{JSONObject j=new JSONObject(raw);String channel=j.optString("channel").equals("beta")?"beta":"stable";boolean changed=!channel.equals(UpdateManager.prefs(MainActivity.this).getString("channel","stable"));if(changed&&(updateDownloading||updateChecking))return;UpdateManager.prefs(MainActivity.this).edit().putBoolean("autoUpdate",j.optBoolean("auto",true)).putBoolean("updateNotify",j.optBoolean("notify",true)).putBoolean("wifiOnly",j.optBoolean("wifi")).putString("channel",channel).apply();if(changed){offeredUpdate=null;UpdateManager.cacheOffer(MainActivity.this,null);}UpdateManager.schedule(MainActivity.this);}catch(Exception ignored){}});}
+        @JavascriptInterface public void markUpdatePopup(long code){runOnUiThread(()->{JSONObject item=offeredUpdate;if(item!=null&&item.optLong("versionCode")==code)UpdateManager.prefs(MainActivity.this).edit().putLong("popupSeen",Math.max(code,UpdateManager.prefs(MainActivity.this).getLong("popupSeen",0))).apply();});}
+        @JavascriptInterface public void openReleases(){runOnUiThread(()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/Aniket-Man/Linkdrop-/releases")));}catch(ActivityNotFoundException e){message("No browser available");}});}
+        @JavascriptInterface public void cancelUpdate(){runOnUiThread(()->{if(updateCancel!=null)updateCancel.set(true);});}
         @JavascriptInterface public void checkUpdate(){runOnUiThread(()->checkUpdates(true));}
         @JavascriptInterface public void downloadUpdate(){runOnUiThread(()->{
-            JSONObject item=offeredUpdate;if(item==null||UpdateManager.busy())return;
-            js("updateStatus('Downloading update…')");
-            updatePool.submit(()->{try{UpdateManager.download(MainActivity.this,item,(bytes,total)->runOnUiThread(()->js("updateProgress("+bytes+","+total+")")));runOnUiThread(()->js("updateReady()"));}
-                catch(Exception ex){runOnUiThread(()->js("updateStatus("+JSONObject.quote(ex.getMessage()==null?"Update download failed. Retry.":ex.getMessage())+")"));}});
+            JSONObject item=offeredUpdate;if(item==null||updateDownloading||UpdateManager.busy()){js("updateDownloadFailed('Update not available or already downloading.')");return;}
+            updateDownloading=true;java.util.concurrent.atomic.AtomicBoolean cancel=new java.util.concurrent.atomic.AtomicBoolean();updateCancel=cancel;
+            updatePool.submit(()->{try{UpdateManager.download(MainActivity.this,item,(bytes,total)->runOnUiThread(()->js("updateProgress("+bytes+","+total+")")),cancel,()->runOnUiThread(()->js("updateVerifying()")));runOnUiThread(()->js("updateReady()"));}
+                catch(Exception ex){boolean paused=cancel.get();String reason=paused?"Download paused. You can resume it.":ex.getMessage()==null?"Update download failed. Retry.":ex.getMessage();runOnUiThread(()->js("updateDownloadFailed("+JSONObject.quote(reason)+","+paused+")"));}
+                finally{runOnUiThread(()->{updateDownloading=false;updateCancel=null;});}});
         });}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->{try{UpdateManager.install(MainActivity.this);}catch(Exception ex){message(ex.getMessage());}});}
         @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",2);}
@@ -253,5 +265,5 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         web.evaluateJavascript("window.goBack && goBack()",value->{if(!"true".equals(value))super.onBackPressed();});
     }
-    @Override protected void onDestroy(){generation++;ready=false;if(lookup!=null)lookup.cancel();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;ready=false;if(updateCancel!=null)updateCancel.set(true);if(lookup!=null)lookup.cancel();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
 }

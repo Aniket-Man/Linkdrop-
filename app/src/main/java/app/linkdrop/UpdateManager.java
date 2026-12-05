@@ -23,7 +23,7 @@ final class UpdateManager {
     interface Progress {void update(long bytes,long total);}
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("settings",0);}
     static long installedCode(Context c)throws Exception{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).getLongVersionCode();}
-    static String version(Context c){try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionName;}catch(Exception ex){return "1.2.7";}}
+    static String version(Context c){try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionName;}catch(Exception ex){return "1.2.8";}}
     static boolean safeAsset(String url){
         return url!=null&&url.startsWith(ROOT)&&Pattern.matches("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?/(?:Linkdrop-[A-Za-z0-9.-]+-arm64\\.apk|update\\.json)",url.substring(ROOT.length()));
     }
@@ -36,7 +36,7 @@ final class UpdateManager {
         URL url=new URL(input);
         if(!api&&!safeAsset(input)&&!LATEST.equals(input))throw new IOException("Unexpected release asset");
         for(int i=0;i<5;i++){
-            HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","LinkDrop-Updater/1.2.7");c.setRequestProperty("Accept-Encoding","identity");c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");
+            HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","LinkDrop-Updater/1.2.8");c.setRequestProperty("Accept-Encoding","identity");c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");
             if(api){c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");}
             if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
             int status=c.getResponseCode();
@@ -114,6 +114,17 @@ final class UpdateManager {
         if(!prefs(ctx).getBoolean("autoUpdate",true)){scheduler.cancel(JOB);return;}
         if(scheduler.getPendingJob(JOB)==null)scheduler.schedule(new JobInfo.Builder(JOB,new ComponentName(ctx,UpdateCheckJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(6*60*60*1000L).build());
     }
+    static void cacheOffer(Context ctx,JSONObject info){
+        android.content.SharedPreferences.Editor e=prefs(ctx).edit();
+        if(info==null)e.remove("cachedUpdate");else e.putString("cachedUpdate",info.toString());
+        e.apply();
+    }
+    static JSONObject cachedOffer(Context ctx){
+        try{JSONObject item=new JSONObject(prefs(ctx).getString("cachedUpdate",""));if(item.optBoolean("beta")&&!prefs(ctx).getString("channel","stable").equals("beta"))return null;
+            return validate(ctx,item,installedCode(ctx),certs(ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES)));
+        }catch(Exception e){return null;}
+    }
+    static boolean readyFor(Context ctx,JSONObject item){return apkFile(ctx).isFile()&&apkFile(ctx).length()==item.optLong("size")&&item.optString("sha256").equals(prefs(ctx).getString("verifiedHash",""));}
     static void notifyAvailable(Context ctx,JSONObject info){
         if(!prefs(ctx).getBoolean("updateNotify",true))return;
         if(Build.VERSION.SDK_INT>=33&&ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return;
@@ -121,15 +132,16 @@ final class UpdateManager {
         NotificationManager nm=ctx.getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("updates","App updates",NotificationManager.IMPORTANCE_DEFAULT));
         Intent i=new Intent(ctx,MainActivity.class).setAction(ACTION).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent pi=PendingIntent.getActivity(ctx,NOTIFY,i,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        nm.notify(NOTIFY,new Notification.Builder(ctx,"updates").setSmallIcon(R.drawable.notify).setContentTitle("Linkdrop update available").setContentText("Version "+info.optString("versionName")+" is ready").setContentIntent(pi).setAutoCancel(true).build());
+        nm.notify(NOTIFY,new Notification.Builder(ctx,"updates").setSmallIcon(R.drawable.notify).setContentTitle("New update available").setContentText("LinkDrop v"+info.optString("versionName")+" is ready to download.").setContentIntent(pi).addAction(new Notification.Action.Builder(null,"View update",pi).build()).setAutoCancel(true).build());
         prefs(ctx).edit().putLong("notifiedVersion",code).apply();
     }
     static File apkFile(Context c){return new File(c.getCacheDir(),"verified-update.apk");}
     static boolean busy(){return downloading.get();}
-    static File download(Context ctx,JSONObject info,Progress progress)throws Exception{
+    static File download(Context ctx,JSONObject info,Progress progress,AtomicBoolean canceled,Runnable verifying)throws Exception{
         if(!downloading.compareAndSet(false,true))throw new IOException("Update already downloading");
         File part=new File(ctx.getCacheDir(),"update.part"),ready=apkFile(ctx);
         try{
+            if(canceled.get())throw new InterruptedIOException("Update download canceled");
             if(info.optLong("versionCode")<=installedCode(ctx))throw new IOException("Update is not newer");
             if(prefs(ctx).getBoolean("wifiOnly",false)){
                 android.net.ConnectivityManager cm=ctx.getSystemService(android.net.ConnectivityManager.class);
@@ -150,7 +162,7 @@ final class UpdateManager {
                     else if(offset==0||!String.valueOf(c.getHeaderField("Content-Range")).startsWith("bytes "+offset+"-"))throw new IOException("Invalid resume response");
                     try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(part,offset>0)){
                         byte[] b=new byte[65536];int n;long count=offset,stamp=0;while((n=in.read(b))!=-1){
-                            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+                            if(canceled.get()||Thread.currentThread().isInterrupted())throw new InterruptedIOException("Update download canceled");
                             count+=n;if(count>total)throw new IOException("Update exceeds declared size");out.write(b,0,n);
                             long now=SystemClock.elapsedRealtime();if(now-stamp>=250){stamp=now;progress.update(count,total);}
                         }
@@ -158,6 +170,8 @@ final class UpdateManager {
                     }
                 }finally{c.disconnect();}
             }
+            if(canceled.get())throw new InterruptedIOException("Update download canceled");
+            verifying.run();
             MessageDigest md=MessageDigest.getInstance("SHA-256");
             try(InputStream in=new FileInputStream(part)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)md.update(b,0,n);}
             if(!sha.equals(hex(md.digest()))){part.delete();throw new IOException("Update checksum mismatch");}
@@ -168,7 +182,7 @@ final class UpdateManager {
             PackageInfo archive=pm.getPackageArchiveInfo(candidate.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
             if(archive==null||!ctx.getPackageName().equals(archive.packageName)||archive.getLongVersionCode()!=info.getLong("versionCode")||!certs(archive).equals(certs(pm.getPackageInfo(ctx.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES)))){candidate.delete();throw new IOException("Update package or signing certificate mismatch");}
             java.nio.file.Files.move(candidate.toPath(),ready.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            prefs(ctx).edit().remove("partialHash").apply();progress.update(total,total);return ready;
+            prefs(ctx).edit().remove("partialHash").putString("verifiedHash",sha).apply();return ready;
         }finally{downloading.set(false);}
     }
     static void install(Activity activity)throws Exception{

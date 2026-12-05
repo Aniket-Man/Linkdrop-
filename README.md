@@ -97,3 +97,6 @@ Compact download cards use full remaining title width with separate actions; tap
 
 ## v1.2.7 stable
 Raw transfer bytes, speed and ETA are kept separately from post-processing; final size and elapsed time persist. Artwork and lyrics are tagged independently, using non-destructive temporary files and ASCII-safe JSON read-back for multilingual text. Repair creates a verified new copy from matching saved sidecars; originals remain untouched. The updater checks the public stable latest manifest if GitHub API discovery fails, reports errors, and still enforces checksum and certificate checks. Release CI verifies both the previous signing certificate and public unauthenticated stable manifest. Player-specific support and Android device tests remain necessary.
+
+## v1.2.8
+Dedicated Updates tab and header shortcut replace help-sheet access. New-version prompts are deferred while media downloads or other dialogs are active and shown once per version. Android notifications open the update page. Update transfers support progress, pause/resume and explicit signature-verified installation. Existing permanent signing and public release verification are retained.

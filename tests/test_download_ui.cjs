@@ -22,7 +22,7 @@ const jobs=[
    const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.addInitScript(initial=>{
-    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.2.7',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
+    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.2.8',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
    },jobs);
    await page.goto('http://127.0.0.1:'+server.address().port);
    await page.locator('#navLib').click();
@@ -59,6 +59,29 @@ const jobs=[
    assert((await page.locator('#applyQuality').textContent()).includes('256 kbps'));
    await page.locator('#applyQuality').click();
    assert(await page.locator('#qualityOverlay').isHidden());
+   await page.locator('#navUpdates').click();
+   assert(await page.locator('#updates').isVisible());assert.equal(await page.locator('#installedVersion').textContent(),'v1.2.8');
+   assert(await page.locator('#channelStable').getAttribute('aria-checked')==='true');
+   await page.locator('#channelBeta').click();assert(await page.locator('#channelBeta').getAttribute('aria-checked')==='true');
+   await page.evaluate(()=>noUpdate());await page.locator('#channelStable').click();await page.evaluate(()=>noUpdate());
+   if(width===390)await page.screenshot({path:'build/ui-preview/updates-page.png',fullPage:true});
+   await page.locator('#navLink').click();
+   await page.evaluate(()=>{showUpdate({versionCode:14,versionName:'1.2.9',size:51000000,notes:'New dedicated updates section\nImproved reliability'},true,false);});
+   assert(await page.locator('#updatePrompt').isHidden()); // existing active jobs
+   await page.evaluate(()=>{window.testJobs.forEach(j=>j.state='done');refreshJobs();reset();maybeUpdatePopup();});
+   await page.locator('#updatePrompt').waitFor({state:'visible'});
+   if(width===390)await page.screenshot({path:'build/ui-preview/automatic-update.png'});
+   await page.locator('#promptLater').click();assert(await page.locator('#navUpdateDot').isVisible());
+   await page.evaluate(()=>{showUpdate({versionCode:14,versionName:'1.2.9',size:51000000,notes:'Test'},true,false);});
+   assert(await page.locator('#updatePrompt').isHidden());
+   await page.locator('#quickUpdates').click();await page.locator('#getUpdate').click();
+   await page.evaluate(()=>{updateProgress(1000000,51000000);updateProgress(15000000,51000000);});
+   assert.equal(await page.locator('#updatePercent').textContent(),'29%');
+   await page.locator('#cancelUpdate').click();await page.evaluate(()=>updateDownloadFailed('Paused',true));
+   assert.equal(await page.locator('#updateDownloadLabel').textContent(),'Resume download');
+   await page.locator('#getUpdate').click();await page.evaluate(()=>updateVerifying());assert(await page.locator('#cancelUpdate').isHidden());
+   await page.evaluate(()=>updateReady());assert(await page.locator('#installUpdate').isVisible());
+   assert(await page.locator('#navUpdateDot').isVisible());
    assert.equal(errors.length,0,errors.join('\n'));await page.close();
    console.log('Mobile UI passed at '+width+'px');
   }
