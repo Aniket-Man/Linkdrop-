@@ -90,3 +90,7 @@ Custom LinkDrop quality sheet replaces the native Android select; all 15 choices
 ## v1.2.5 stable release
 
 Android versionCode 10. Includes the redesigned quality sheet, per-download timeline, background completion notifications and improved lyrics verification. The release is signed using the configured permanent key and ships update.json plus the APK checksum. Older test-key installations must migrate once to the permanent signing certificate; Android does not accept an in-place update signed by a different key. Pushes to main do not build; the release/v1.2.5 branch triggers the explicitly authorized stable release.
+
+## v1.2.6 stable
+
+Compact download cards use full remaining title width with separate actions; tapping the row opens full-screen progress, not an automatic modal. Chromium regression checks cover 320, 360, 390 and 480 CSS px. New extraction attempts are spaced and capped at two simultaneous requests; explicit 429, verification and 403 responses cause a shared two-minute cooldown. Queued work waits, while an explicitly rejected job requires user retry. No API keys are added. The pinned stable extractor remains 2026.11.23. The release workflow checks package, versionCode and signing certificate against v1.2.5 before publishing. Real YouTube availability and exact Android WebView rendering depend on device and service.

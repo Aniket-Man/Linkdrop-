@@ -292,7 +292,10 @@ public class TransferService extends Service {
         } catch(Exception e) {
             if(FragmentPolicy.backOff(e.getMessage()))conservativeUntil=SystemClock.elapsedRealtime()+120_000L;
             synchronized(this) {
-                if("active".equals(j.optString("state"))) Transfers.state(this,id,stopping?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":(e.getMessage()==null?"Download interrupted. Try again.":e.getMessage()));
+                if("active".equals(j.optString("state"))){
+                    boolean waiting=e.getMessage()!=null&&e.getMessage().contains("(LD-COOLDOWN)");
+                    Transfers.state(this,id,stopping||waiting?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":waiting?"Waiting before retrying YouTube requests":(e.getMessage()==null?"Download interrupted. Try again.":e.getMessage()));
+                }
             }
         } finally {
             if(pending!=null) {

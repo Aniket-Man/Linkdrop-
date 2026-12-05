@@ -1,0 +1,62 @@
+// Exercise the actual app DOM in a mobile-width Chromium browser, with a fake Android bridge.
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'../app/src/main/assets');
+const server=http.createServer((req,res)=>{
+  const name=req.url==='/'?'index.html':req.url.slice(1);
+  if(!/^[a-zA-Z0-9_.-]+$/.test(name)){res.writeHead(404);res.end();return;}
+  const mime={html:'text/html',js:'application/javascript',css:'text/css',ttf:'font/ttf'}[name.split('.').pop()]||'application/octet-stream';
+  try{res.writeHead(200,{'Content-Type':mime});res.end(fs.readFileSync(path.join(root,name)));}catch{res.end();}
+});
+const jobs=[
+ {id:'a',state:'active',title:'A very long song title with several words and an extended album name',option:{mode:'music',label:'FLAC (conversion)',quality:'flac'},progress:{phase:'Downloading audio',percent:62,speed:'3.8 MB/s',downloaded:'7.6 MB',eta:'00:02'}},
+ {id:'b',state:'queued',title:'Another Time',option:{mode:'video',label:'1080p MP4',selector:'137+140'}},
+ {id:'c',state:'done',title:'Completed song',option:{mode:'music',label:'M4A · 128 kbps'}}
+];
+(async()=>{
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,args:['--no-sandbox']});
+ try{
+  for(const width of [320,360,390,480]){
+   const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+   const errors=[];page.on('pageerror',e=>errors.push(e.message));
+   await page.addInitScript(initial=>{
+    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.2.6',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
+   },jobs);
+   await page.goto('http://127.0.0.1:'+server.address().port);
+   await page.locator('#navLib').click();
+   const row=page.locator('#allList [data-job="a"]');
+   const dimensions=await row.evaluate(r=>({height:r.offsetHeight,title:r.querySelector('.info').offsetWidth,button:r.querySelector('.job-info-button').offsetWidth,bar:r.querySelector('.track').offsetWidth,overflow:document.documentElement.scrollWidth>innerWidth}));
+   assert(dimensions.height<170,JSON.stringify(dimensions));assert(dimensions.title>=100,JSON.stringify(dimensions));assert(dimensions.button>80);assert(!dimensions.overflow);
+   assert.equal(await row.locator('.job-percent').textContent(),'62%');
+   await row.locator('.track').click();
+   await page.locator('#jobOverlay').waitFor({state:'visible'});
+   assert(await page.locator('#jobOverlay .job-sheet').evaluate(n=>n.getBoundingClientRect().height>=innerHeight-2));
+   assert.equal(await page.locator('.detail-step.current strong').textContent(),'Downloading audio');
+   await page.evaluate(()=>{window.testJobs[0].progress.percent=75;refreshJobs();});
+   assert.equal(await page.locator('.detail-percent').textContent(),'75%');
+   if(width===390){fs.mkdirSync('build/ui-preview',{recursive:true});await page.screenshot({path:'build/ui-preview/download-details.png'});}
+   await page.locator('#closeJob').click();
+   assert(await page.locator('#jobOverlay').isHidden());
+   assert.equal(await row.locator('.job-percent').textContent(),'75%');
+   if(width===390)await page.screenshot({path:'build/ui-preview/download-list.png'});
+   await page.evaluate(()=>{window.testJobs[1].state='active';window.testJobs[1].progress={phase:'Downloading audio',percent:24};refreshJobs();openJob('b');});
+   assert.equal(await page.locator('.detail-step.current strong').textContent(),'Downloading audio');
+   assert(await page.locator('.detail-step').filter({hasText:'Merging video and audio'}).count());
+   await page.locator('#closeJob').click();
+   await page.locator('#navLink').click();
+   await page.evaluate(()=>showMedia({title:'Synthetic track',channel:'Artist',thumbnail:'',duration:200,video:[],audio:[{label:'Synthetic track',detail:'Artist',mode:'music'}],musicQualities:['original','mp3-128','mp3-192','mp3-256','mp3-320','m4a-original','m4a-128','m4a-192','m4a-256','opus-original','opus-64','opus-96','opus-128','opus-160','flac']}));
+   await page.locator('#qualityTrigger').click();
+   assert(await page.locator('#qualityOptions').getByText('Lossless audio',{exact:true}).count());
+   if(width===390)await page.screenshot({path:'build/ui-preview/quality-selection.png'});
+   await page.locator('.quality-advanced summary').click();
+   await page.locator('.quality-chip').filter({hasText:'256 kbps'}).first().click();
+   assert((await page.locator('#applyQuality').textContent()).includes('256 kbps'));
+   await page.locator('#applyQuality').click();
+   assert(await page.locator('#qualityOverlay').isHidden());
+   assert.equal(errors.length,0,errors.join('\n'));await page.close();
+   console.log('Mobile UI passed at '+width+'px');
+  }
+ }finally{await browser.close();server.close();}
+})().catch(e=>{console.error(e);server.close();process.exit(1);});

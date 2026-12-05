@@ -47,15 +47,26 @@ final class Transfers {
         return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):media.getString("title"),
             "option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):media.optString("thumbnail"));
     }
+    private static JSONObject duplicate(JSONObject candidate){
+        JSONObject option=candidate.optJSONObject("option");if(option==null)return null;
+        JSONObject track=option.optJSONObject("track");
+        String source=track==null?candidate.optString("url"):track.optString("trackUrl",candidate.optString("url"));
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);if(!"active".equals(row.optString("state"))&&!"queued".equals(row.optString("state")))continue;
+            JSONObject existing=row.optJSONObject("option");if(existing==null)continue;JSONObject existingTrack=existing.optJSONObject("track");
+            String other=existingTrack==null?row.optString("url"):existingTrack.optString("trackUrl",row.optString("url"));
+            if(source.equals(other)&&candidate.optString("title").equals(row.optString("title"))&&option.optString("mode").equals(existing.optString("mode"))&&option.optString("quality").equals(existing.optString("quality"))&&option.optString("selector").equals(existing.optString("selector"))&&option.optString("label").equals(existing.optString("label")))return row;
+        }return null;
+    }
     static synchronized JSONObject add(Context ctx,JSONObject media,JSONObject option) throws JSONException {
-        init(ctx);JSONObject job=newJob(media,option);rows.put(job);save(ctx);return job;
+        init(ctx);JSONObject job=newJob(media,option);JSONObject existing=duplicate(job);if(existing!=null)return existing;rows.put(job);save(ctx);return job;
     }
     static synchronized void addBatch(Context ctx,JSONObject media,java.util.List<JSONObject> options)throws JSONException {
         init(ctx);
         // Validate the whole batch before mutating the queue, then persist once.
         java.util.ArrayList<JSONObject> prepared=new java.util.ArrayList<>();
         for(JSONObject option:options)prepared.add(newJob(media,option));
-        for(JSONObject job:prepared)rows.put(job);
+        for(JSONObject job:prepared)if(duplicate(job)==null)rows.put(job);
         save(ctx);
     }
     static synchronized JSONObject get(String id) {
