@@ -18,6 +18,8 @@ import java.util.concurrent.*;
 
 public class MainActivity extends Activity {
     private WebView web;
+    private StatusSaver statusSaver;
+    private final ExecutorService statusPool=Executors.newSingleThreadExecutor();
     private boolean ready,openedDownloads;
     private String openedJob;
     private String incoming,lookupUrl;
@@ -54,6 +56,7 @@ public class MainActivity extends Activity {
     private static final String ORIGIN="https://linkdrop.invalid/";
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        statusSaver=new StatusSaver(this);
         Transfers.init(getApplicationContext());
         Context app=getApplicationContext();
         // Setup is synchronized; an immediate lookup safely waits for the same setup.
@@ -81,11 +84,15 @@ public class MainActivity extends Activity {
                 if(url.startsWith(ORIGIN)) {
                     String name=url.substring(ORIGIN.length());
                     if (name.isEmpty()) name="index.html";
+                    if(!r.isForMainFrame()&&name.matches("status-thumb/[a-f0-9]{64}\\.jpg")){WebResourceResponse thumb=statusSaver.thumbnail(name.substring(13,name.length()-4));return thumb==null?denied():thumb;}
                     String type;
+                    if(!r.isForMainFrame()&&name.matches("(?:brands/(?:youtube|spotify|instagram|x|whatsapp|linkdrop)|status-guide/step-0[1-4])\\.png")){
+                        try{return new WebResourceResponse("image/png",null,getAssets().open(name));}catch(IOException e){return denied();}
+                    }
                     switch(name) {
                         case "index.html":type="text/html";break;
                         case "style.css":type="text/css";break;
-                        case "app.js":type="text/javascript";break;
+                        case "app.js":case "status.js":type="text/javascript";break;
                         case "dm-sans.ttf":type="font/ttf";break;
                         default:return denied();
                     }
@@ -237,7 +244,7 @@ public class MainActivity extends Activity {
         if(updateDownloading||updateChecking)return;
         JSONObject item=UpdateManager.cachedOffer(this);if(item!=null){offeredUpdate=item;js("showUpdate("+item+","+automatic+","+UpdateManager.readyFor(this,item)+")");}
     }
-    @Override protected void onResume(){super.onResume();if(ready){restoreUpdate(UpdateManager.prefs(this).getBoolean("autoUpdate",true));checkUpdates(false);}}
+    @Override protected void onResume(){super.onResume();if(ready){js("if(window.statusOnResume)statusOnResume()");restoreUpdate(UpdateManager.prefs(this).getBoolean("autoUpdate",true));checkUpdates(false);}}
     private void checkUpdates(boolean manual){
         if(updateDownloading)return;
         if(updateChecking){if(manual)js("updateChecking()");return;}
@@ -254,7 +261,27 @@ public class MainActivity extends Activity {
             }catch(Exception ex){runOnUiThread(()->{updateChecking=false;String reason=ex.getMessage();if(reason==null||reason.contains("https://")||reason.length()>180)reason="Connection or release verification failed";js("updateFailed("+JSONObject.quote("Update check failed: "+reason)+")");});}
         });
     }
+    private void scanStatuses(){
+        if(statusSaver.tree()==null){js("statusPermission()");return;}
+        statusPool.submit(()->{try{JSONArray list=statusSaver.scan();runOnUiThread(()->js("statusResults("+list+")"));}catch(Exception e){runOnUiThread(()->js("statusError('Could not read statuses. Check folder access or refresh.')"));}});
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){
+        super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==StatusSaver.PICK){
+            if(resultCode==RESULT_OK&&statusSaver.accept(data))scanStatuses();
+            else js("statusError('Choose WhatsApp / Media or its .Statuses folder to continue.')");
+        }
+    }
     public class Bridge {
+        @JavascriptInterface public boolean statusGuideSeen(){return statusSaver.guideSeen();}
+        @JavascriptInterface public boolean statusHasAccess(){return statusSaver.tree()!=null;}
+        @JavascriptInterface public void statusFinishGuide(){statusSaver.finishGuide();}
+        @JavascriptInterface public void statusPick(){runOnUiThread(()->{try{statusSaver.pick();}catch(Exception e){message("Could not open folder picker.");}});}
+        @JavascriptInterface public void statusScan(){runOnUiThread(()->scanStatuses());}
+        @JavascriptInterface public void statusOpenWhatsApp(){runOnUiThread(()->{try{statusSaver.openWhatsApp();}catch(Exception e){message("WhatsApp could not be opened.");}});}
+        @JavascriptInterface public void statusPreview(String id){runOnUiThread(()->{try{statusSaver.preview(id);}catch(Exception e){message("Preview unavailable. Try refreshing.");}});}
+        @JavascriptInterface public void statusSave(String raw){statusPool.submit(()->{try{JSONArray ids=new JSONArray(raw);int ok=0,failed=0;for(int n=0;n<Math.min(ids.length(),500);n++){try{statusSaver.save(ids.getString(n));ok++;}catch(Exception e){failed++;}}final int done=ok,bad=failed;runOnUiThread(()->{js("statusSaved("+done+","+bad+")");scanStatuses();});}catch(Exception e){runOnUiThread(()->js("statusSaved(0,1)"));}});}
+
         @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();if(Transfers.hasQueued())startTransfers(null);if(updateOnOpen){updateOnOpen=false;js("openUpdates()");restoreUpdate(false);checkUpdates(true);}else{restoreUpdate(UpdateManager.prefs(MainActivity.this).getBoolean("autoUpdate",true));checkUpdates(false);}});}
         @JavascriptInterface public void tab(String tab){runOnUiThread(()->{openedDownloads="library".equals(tab);openedUpdates="updates".equals(tab);});}
         @JavascriptInterface public void inspect(String value){runOnUiThread(()->MainActivity.this.inspect(value));}
@@ -302,5 +329,5 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         web.evaluateJavascript("window.goBack && goBack()",value->{if(!"true".equals(value))super.onBackPressed();});
     }
-    @Override protected void onDestroy(){generation++;ready=false;if(updateCancel!=null)updateCancel.set(true);if(lookup!=null)lookup.cancel();playlistArtwork.shutdownNow();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;ready=false;if(updateCancel!=null)updateCancel.set(true);if(lookup!=null)lookup.cancel();playlistArtwork.shutdownNow();statusPool.shutdownNow();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
 }
