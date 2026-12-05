@@ -190,6 +190,27 @@ final class Engine {
             return data.toString();
         } finally { task.detach(p); p.destroy(); }
     }
+    private static synchronized File galleryHome(Context ctx,File home)throws IOException{
+        File target=new File(home,"gallery-runtime-1.32.22");
+        if(new File(target,"gallery_dl/__main__.py").isFile()&&new File(target,"certifi/cacert.pem").isFile())return target;
+        remove(target);target.mkdirs();String prefix=target.getCanonicalPath()+File.separator;
+        try(java.util.zip.ZipInputStream z=new java.util.zip.ZipInputStream(ctx.getAssets().open("gallery-runtime.zip"))){java.util.zip.ZipEntry e;
+            while((e=z.getNextEntry())!=null){File dest=new File(target,e.getName());if(!dest.getCanonicalPath().startsWith(prefix))throw new IOException("Invalid gallery runtime.");if(e.isDirectory()){dest.mkdirs();continue;}dest.getParentFile().mkdirs();try(OutputStream out=new FileOutputStream(dest)){copy(z,out);}}
+        }catch(IOException e){remove(target);throw e;}return target;
+    }
+    static String gallery(Context ctx,Task task,String url)throws Exception{
+        enter(task);
+        try{
+            File home=setup(ctx),runtime=galleryHome(ctx,home);task.check();
+            List<String> args=new ArrayList<>(Arrays.asList(ctx.getApplicationInfo().nativeLibraryDir+"/libpython.so","-m","gallery_dl","--config-ignore","--dump-json","--retries","0","-o","extractor.twitter.ratelimit=abort","-o","extractor.twitter.retries-api=0","-o","extractor.twitter.quoted=false","-o","extractor.twitter.retweets=false","--",url));
+            ProcessBuilder pb=new ProcessBuilder(args);configure(ctx,home,pb);pb.environment().put("PYTHONPATH",runtime.getPath());pb.environment().put("REQUESTS_CA_BUNDLE",new File(runtime,"certifi/cacert.pem").getPath());
+            Process process=pb.start();task.attach(process);
+            StringBuilder err=new StringBuilder();Thread stderr=new Thread(()->{try(BufferedReader r=reader(process.getErrorStream())){String l;while((l=r.readLine())!=null){if(err.length()>16000)err.delete(0,8000);err.append(l).append('\n');}}catch(IOException ignored){}});stderr.start();
+            try(BufferedReader in=reader(process.getInputStream())){StringBuilder data=new StringBuilder();String line;while((line=in.readLine())!=null){task.check();if(data.length()+line.length()>8_000_000)throw new IOException("Social metadata too large.");data.append(line).append('\n');}
+                int code=process.waitFor();stderr.join();task.check();if(code!=0)throw new IOException(Social.safeError(err.toString()));return data.toString();
+            }finally{task.detach(process);process.destroyForcibly();}
+        }finally{requests.release();}
+    }
     private static void configure(Context ctx,File home,ProcessBuilder pb) {
         String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
         File py=new File(home,"python/usr");

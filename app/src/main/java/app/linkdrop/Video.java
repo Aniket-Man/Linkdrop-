@@ -10,6 +10,7 @@ final class Video {
     static String url(String input) {
         if (input==null || input.length()>16384) return null;
         String music=Music.url(input);if(music!=null)return music;
+        String social=SocialUrl.normalize(input);if(social!=null)return social;
         Matcher links=LINK.matcher(input);
         while (links.find()) {
             String text=links.group().replaceAll("[.,!?)\\]\\u0022]+$","");

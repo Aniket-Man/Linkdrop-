@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a signed APK with the Android SDK command-line tools and a JDK."""
 import io, json, stat
-import argparse, hashlib, os, shutil, subprocess, tempfile, urllib.request, zipfile
+import argparse, hashlib, os, shutil, subprocess, tempfile, urllib.request, zipfile, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +33,25 @@ def fetch(name):
         if digest(tmp) != expected: raise ValueError('Unexpected checksum: '+name)
         tmp.replace(file)
     return file
+
+def gallery_runtime(directory):
+    wheels=directory/'gallery-wheels'
+    wheels.mkdir()
+    run([sys.executable,'-m','pip','download','--no-deps','--require-hashes','--only-binary=:all:','--platform','any','--implementation','py','--abi','none','--python-version','3.11','-r',ROOT/'tools/gallery-requirements.txt','-d',wheels])
+    runtime=directory/'gallery-runtime.zip'
+    with zipfile.ZipFile(runtime,'w',zipfile.ZIP_DEFLATED) as out:
+        names=set()
+        for wheel in sorted(wheels.glob('*.whl')):
+            with zipfile.ZipFile(wheel) as z:
+                for entry in z.infolist():
+                    if entry.is_dir(): continue
+                    name=entry.filename
+                    if name.startswith('/') or '..' in Path(name).parts or name in names: raise ValueError('Unexpected gallery wheel entry: '+name)
+                    names.add(name)
+                    out.writestr(name,z.read(entry))
+        for required in ('gallery_dl/__main__.py','requests/__init__.py','certifi/cacert.pem','urllib3/__init__.py'):
+            if required not in names: raise ValueError('Missing gallery module: '+required)
+    return runtime
 
 def main():
     args = argparse.ArgumentParser()
@@ -66,6 +85,7 @@ def main():
             for license_file in sorted((ROOT/'licenses').glob('*.txt')):
                 apk.write(license_file,'assets/licenses/'+license_file.name)
             apk.write(fetch('mutagen.whl'),'assets/mutagen.whl',compress_type=zipfile.ZIP_STORED)
+            apk.write(gallery_runtime(w),'assets/gallery-runtime.zip',compress_type=zipfile.ZIP_STORED)
             extractor = fetch('yt-dlp')
             with zipfile.ZipFile(extractor) as z:
                 if not any('yt_dlp_ejs/' in name for name in z.namelist()):

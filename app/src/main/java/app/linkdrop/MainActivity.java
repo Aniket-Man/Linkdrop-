@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
                     String name=url.substring(ORIGIN.length());
                     if (name.isEmpty()) name="index.html";
                     if(!r.isForMainFrame()&&name.matches("status-thumb/[a-f0-9]{64}\\.jpg")){WebResourceResponse thumb=statusSaver.thumbnail(name.substring(13,name.length()-4));return thumb==null?denied():thumb;}
+                    if(!r.isForMainFrame()&&name.matches("social-thumb/[a-f0-9]{64}")){WebResourceResponse thumb=Social.thumbnail(name.substring(13));return thumb==null?denied():thumb;}
                     String type;
                     if(!r.isForMainFrame()&&name.matches("(?:brands/(?:youtube|spotify|instagram|x|whatsapp|linkdrop)|status-guide/step-0[1-4])\\.png")){
                         try{return new WebResourceResponse("image/png",null,getAssets().open(name));}catch(IOException e){return denied();}
@@ -92,7 +93,7 @@ public class MainActivity extends Activity {
                     switch(name) {
                         case "index.html":type="text/html";break;
                         case "style.css":type="text/css";break;
-                        case "app.js":case "status.js":type="text/javascript";break;
+                        case "app.js":case "status.js":case "social.js":type="text/javascript";break;
                         case "dm-sans.ttf":type="font/ttf";break;
                         default:return denied();
                     }
@@ -146,14 +147,15 @@ public class MainActivity extends Activity {
         lookup=new Engine.Task(); Engine.Task job=lookup;
         media=null; lookupUrl=Video.url(input);
         String url=lookupUrl;
-        if(url==null){js("lookupError('Enter a YouTube or Spotify link.')");return;}
+        if(url==null){js("lookupError('Enter a YouTube, Spotify, Instagram or X link.')");return;}
         JSONObject hit=cached(url);
         if(hit!=null){presentMedia(seq,url,hit,job);return;}
-        if(!Music.isMusic(url))js("previewThumbnail("+JSONObject.quote("https://i.ytimg.com/vi/"+url.substring(url.length()-11)+"/mqdefault.jpg")+")");
+        if(!Music.isMusic(url)&&!SocialUrl.supported(url))js("previewThumbnail("+JSONObject.quote("https://i.ytimg.com/vi/"+url.substring(url.length()-11)+"/mqdefault.jpg")+")");
         pool.submit(() -> {
             try {
                 JSONObject result;
                 if(Music.isMusic(url))result=Music.inspect(url,job);
+                else if(SocialUrl.supported(url))result=Social.inspect(getApplicationContext(),job,url);
                 else {String raw=Engine.lookup(getApplicationContext(),job,Arrays.asList("--dump-single-json","--skip-download","--",url));result=Video.choices(new JSONObject(raw),url);Engine.rememberInfo(url,raw);}
                 runOnUiThread(()->{if(seq==generation)presentMedia(seq,url,result,job);});
             } catch(Exception e) {
@@ -277,6 +279,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean statusHasAccess(){return statusSaver.tree()!=null;}
         @JavascriptInterface public void statusFinishGuide(){statusSaver.finishGuide();}
         @JavascriptInterface public void statusPick(){runOnUiThread(()->{try{statusSaver.pick();}catch(Exception e){message("Could not open folder picker.");}});}
+        @JavascriptInterface public void socialDownload(int index,String quality,boolean caption){runOnUiThread(()->{
+            try{JSONObject post=media;if(post==null||!post.has("socialItems"))return;JSONArray all=post.getJSONArray("socialItems");List<JSONObject> opts=new ArrayList<>();
+                if(index==-1){for(int n=0;n<all.length();n++)opts.add(Social.option(post,n,"original",caption));}else opts.add(Social.option(post,index,quality,caption));
+                Transfers.addBatch(MainActivity.this,post,opts);startTransfers(null);js("socialQueued()");
+            }catch(Exception e){message("Could not queue media. Look up the post again.");}
+        });}
         @JavascriptInterface public void statusScan(){runOnUiThread(()->scanStatuses());}
         @JavascriptInterface public void statusOpenWhatsApp(){runOnUiThread(()->{try{statusSaver.openWhatsApp();}catch(Exception e){message("WhatsApp could not be opened.");}});}
         @JavascriptInterface public void statusPreview(String id){runOnUiThread(()->{try{statusSaver.preview(id);}catch(Exception e){message("Preview unavailable. Try refreshing.");}});}
@@ -294,7 +302,7 @@ public class MainActivity extends Activity {
                 String u=Video.url(t==null?null:t.toString());
                 if(u!=null){js("incoming("+JSONObject.quote(u)+")"); return;}
             }
-            message("Copy a YouTube or Spotify link first.");
+            message("Copy a supported media link first.");
         });}
         @JavascriptInterface public void download(String group,int index,String quality,String extras){runOnUiThread(()->enqueue(group,index,quality,extras));}
         @JavascriptInterface public String updateSettings(){

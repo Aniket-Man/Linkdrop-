@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self' https://i.ytimg.com https://i.scdn.co https://image-cdn-ak.spotifycdn.com https://image-cdn-fa.spotifycdn.com; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
-<title>Linkdrop</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script><script src="status.js" defer></script>
+<title>Linkdrop</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script><script src="status.js" defer></script><script src="social.js" defer></script>
 </head>
 <body>
 <header class="mast"><div class="mast-inner"><div class="wordmark"><span class="brandmark" data-icon="drop"></span>Linkdrop<span class="brand-dot" aria-hidden="true">.</span></div><div class="mast-actions"><button class="iconbtn" id="quickUpdates" aria-label="App updates"><i data-icon="refresh"></i><span class="update-dot" id="quickUpdateDot" hidden></span></button><button class="iconbtn" id="help" aria-label="How to use Linkdrop" data-icon="help"></button></div></div></header>
@@ -22,7 +22,7 @@
 <div class="sectionhead"><button class="back" id="change" type="button"><i data-icon="left"></i>Change link</button></div>
 <div id="loading" class="feedback" hidden><span class="spinner"></span><h2>Finding formats…</h2><p>Checking available media.</p></div>
 <div id="error" class="feedback" role="alert" hidden><span class="tile warning" data-icon="info"></span><h2>Couldn’t load formats</h2><p id="errText"></p><button class="smallbtn" id="tryLookup">Try again</button></div>
-<div id="result" hidden>
+<div id="socialResult" hidden></div><div id="result" hidden>
 <div class="media-card"><div class="thumb"><span data-icon="video"></span><img id="thumb" alt="" hidden></div><div><h1 id="videoTitle"></h1><p id="metadata"></p></div></div>
 <div class="sectionhead"><h2>Choose a format</h2></div>
 <div class="switch" role="group" aria-label="Download type"><button id="videoMode" aria-pressed="true"><i data-icon="video"></i>Video</button><button id="audioMode" aria-pressed="false"><i data-icon="audio"></i>Audio</button></div>
