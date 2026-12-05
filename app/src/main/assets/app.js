@@ -101,7 +101,7 @@ function renderFormats(){
     const head=el('div','playlist-heading');head.append(el('h3','','Playlist tracks'),el('small','',songs.length+' listed tracks'));list.append(head);
     const tracks=el('div','playlist-tracks');
     for(const {o,i} of songs){
-      const row=el('div','playlist-track'),tile=jobThumbnail({option:o,thumbnail:o.track&&o.track.artwork}),text=el('div','playlist-track-text');
+      const row=el('div','playlist-track'),tile=jobThumbnail({option:o,thumbnail:o.track&&o.track.artwork}),text=el('div','playlist-track-text');row.dataset.trackIndex=i;
       text.append(el('strong','',o.label),el('small','',o.detail||''));const button=el('button','playlist-download playlist-single');button.type='button';button.disabled=enqueueLocked;button.setAttribute('aria-label','Download '+o.label);button.append(icon('down'));button.onclick=()=>queueChoice(i,true);row.append(tile,text,button);tracks.append(row);
     }
     list.append(tracks);$('count').textContent=songs.length+' tracks';return;
@@ -112,6 +112,15 @@ function renderFormats(){
     const description=el('span');description.append(el('strong','',o.label),el('small','',o.detail));row.append(el('span','radio'),description,el('small','size',size(o.bytes)));
     row.onclick=()=>{selection[mode]=i;const previous=list.querySelector('[aria-checked=true]');if(previous)previous.setAttribute('aria-checked','false');row.setAttribute('aria-checked','true');updateChosen();};list.append(row);});
   updateChosen();$('download').disabled=false;
+}
+function playlistArtworkReady(url,index,trackUrl,art){
+  // Ignore stale responses after a user changes links. Update the model as well as the DOM.
+  if(!data||data.url!==url||!Number.isInteger(index)||index<0)return;
+  const o=data.audio[index];
+  if(!o||o.mode!=='music'||!o.track||o.track.trackUrl!==trackUrl||!art)return;
+  o.track.artwork=art;
+  const row=$('choices').querySelector('.playlist-track[data-track-index="'+index+'"]');
+  if(row){const tile=row.querySelector('.media-art');if(tile)tile.replaceWith(jobThumbnail({option:o,thumbnail:art}));}
 }
 function empty(full){const row=el('div','empty');const tile=el('span','tile');tile.append(icon('tray'));const box=el('div');box.append(el('strong','','No downloads yet'),el('p','',full?'Paste or share a YouTube or Spotify link to get started.':'Your saved videos and audio will appear here.'));row.append(tile,box);return row;}
 // A YouTube audio-only download still uses its original video thumbnail.

@@ -24,6 +24,7 @@ public class MainActivity extends Activity {
     private volatile JSONObject media;
     private Engine.Task lookup;
     private final ExecutorService pool=Executors.newFixedThreadPool(3);
+    private final ExecutorService playlistArtwork=Executors.newSingleThreadExecutor();
     private int generation;
     private volatile JSONObject offeredUpdate;
     private final java.util.Set<String> repairing=new java.util.HashSet<>();
@@ -140,17 +141,53 @@ public class MainActivity extends Activity {
         String url=lookupUrl;
         if(url==null){js("lookupError('Enter a YouTube or Spotify link.')");return;}
         JSONObject hit=cached(url);
-        if(hit!=null){media=hit;js("showMedia("+hit+")");return;}
+        if(hit!=null){presentMedia(seq,url,hit,job);return;}
         if(!Music.isMusic(url))js("previewThumbnail("+JSONObject.quote("https://i.ytimg.com/vi/"+url.substring(url.length()-11)+"/mqdefault.jpg")+")");
         pool.submit(() -> {
             try {
                 JSONObject result;
                 if(Music.isMusic(url))result=Music.inspect(url,job);
                 else {String raw=Engine.lookup(getApplicationContext(),job,Arrays.asList("--dump-single-json","--skip-download","--",url));result=Video.choices(new JSONObject(raw),url);Engine.rememberInfo(url,raw);}
-                runOnUiThread(()->{if(seq==generation){remember(url,result);media=result;js("showMedia("+result+")");}});
+                runOnUiThread(()->{if(seq==generation)presentMedia(seq,url,result,job);});
             } catch(Exception e) {
                 String text=e.getMessage()==null?"Couldn’t read this video. Try again.":e.getMessage();
                 runOnUiThread(()->{if(seq==generation)js("lookupError("+JSONObject.quote(text)+")");});
+            }
+        });
+    }
+    private void presentMedia(int seq,String url,JSONObject result,Engine.Task task){
+        remember(url,result);media=result;js("showMedia("+result+")");
+        if(!Music.isMusic(url)||url.contains("/track/"))return;
+        JSONArray options=result.optJSONArray("audio");if(options==null)return;
+        // Snapshot track data on the UI thread; never mutate the displayed JSON from a worker.
+        final LinkedHashMap<Integer,JSONObject> missing=new LinkedHashMap<>();
+        for(int i=0;i<options.length();i++){
+            JSONObject option=options.optJSONObject(i),track=option==null?null:option.optJSONObject("track");
+            if(track==null||Music.artworkUrl(track.optString("artwork")))continue;
+            if(!track.optString("trackUrl").matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}"))continue;
+            try{missing.put(i,new JSONObject(track.toString()));}catch(JSONException ignored){}
+        }
+        if(missing.isEmpty())return;
+        playlistArtwork.submit(()->{
+            for(Map.Entry<Integer,JSONObject> entry:missing.entrySet()){
+                try{
+                    task.check();
+                    String art=Music.previewArtwork(getApplicationContext(),entry.getValue(),task);
+                    task.check();
+                    if(!art.isEmpty()){
+                        int index=entry.getKey();String trackUrl=entry.getValue().optString("trackUrl");
+                        runOnUiThread(()->{
+                            if(seq!=generation||media!=result||isDestroyed())return;
+                            JSONObject option=options.optJSONObject(index),track=option==null?null:option.optJSONObject("track");
+                            if(track==null||!trackUrl.equals(track.optString("trackUrl")))return;
+                            try{track.put("artwork",art);js("playlistArtworkReady("+JSONObject.quote(url)+","+index+","+JSONObject.quote(trackUrl)+","+JSONObject.quote(art)+")");}catch(JSONException ignored){}
+                        });
+                    }
+                    Thread.sleep(350);
+                }catch(InterruptedException ex){return;}catch(Exception ex){
+                    if(ex.getMessage()!=null&&ex.getMessage().contains("HTTP 429"))return;
+                    try{task.check();Thread.sleep(350);}catch(InterruptedException stopped){return;}
+                }
             }
         });
     }
@@ -265,5 +302,5 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         web.evaluateJavascript("window.goBack && goBack()",value->{if(!"true".equals(value))super.onBackPressed();});
     }
-    @Override protected void onDestroy(){generation++;ready=false;if(updateCancel!=null)updateCancel.set(true);if(lookup!=null)lookup.cancel();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;ready=false;if(updateCancel!=null)updateCancel.set(true);if(lookup!=null)lookup.cancel();playlistArtwork.shutdownNow();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
 }

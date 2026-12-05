@@ -279,6 +279,31 @@ final class Music {
         }
         return null;
     }
+    private static final Map<String,String> trackCovers=new LinkedHashMap<String,String>(64,.75f,true){
+        protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>512;}
+    };
+    private static String knownCover(String url){synchronized(trackCovers){String art=trackCovers.get(url);return art==null?"":art;}}
+    private static void rememberCover(String url,String art){if(url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}")&&artworkUrl(art))synchronized(trackCovers){trackCovers.put(url,art);}}
+    // Only resolve artwork for the exact public track URL. Do not search for a similar title.
+    static String previewArtwork(Context ctx,JSONObject track,Engine.Task task)throws Exception{
+        String url=track.optString("trackUrl"),art=track.optString("artwork");
+        if(artworkUrl(art)&&ArtworkCache.fetch(ctx,art,task)!=null){rememberCover(url,art);return art;}
+        if(!url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}"))return "";
+        art=knownCover(url);
+        if(artworkUrl(art)&&ArtworkCache.fetch(ctx,art,task)!=null)return art;
+        for(int source=0;source<3;source++){
+            task.check();
+            try{
+                if(source==0)art=entityArtwork(entity(get("https://open.spotify.com/embed"+URI.create(url).getPath(),task)));
+                else if(source==1){String html=get(url,task);art=ogArtwork(html);if(art.isEmpty()){JSONObject t=publicTrack(html);if(t!=null)art=t.optString("artwork");}}
+                else art=new JSONObject(get("https://open.spotify.com/oembed?url="+enc(url),task)).optString("thumbnail_url");
+                if(artworkUrl(art)&&ArtworkCache.fetch(ctx,art,task)!=null){rememberCover(url,art);return art;}
+            }catch(InterruptedException ex){throw ex;}catch(Exception ex){
+                task.check();if(ex.getMessage()!=null&&ex.getMessage().contains("HTTP 429"))throw ex;
+            }
+        }
+        return "";
+    }
     private static File publishCover(Context ctx,String art,File folder,Engine.Task task,java.util.function.Consumer<String> found)throws Exception{
         File file=ArtworkCache.copyForJob(ctx,art,folder,task);
         if(file!=null){task.check();found.accept(art);}
@@ -287,6 +312,7 @@ final class Music {
     static File cover(Context ctx,JSONObject track,File folder,Engine.Task task,java.util.function.Consumer<String> found)throws Exception{
         LinkedHashSet<String> tried=new LinkedHashSet<>();
         String url=track.optString("trackUrl"),art=track.optString("artwork");
+        if(!artworkUrl(art))art=knownCover(url);
         if(artworkUrl(art)){tried.add(art);File f=publishCover(ctx,art,folder,task,found);if(f!=null)return f;}
         if(!url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}"))return null;
         try{

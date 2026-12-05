@@ -106,3 +106,6 @@ Download cards and detail headers now distinguish YouTube (landscape 16:9, inclu
 
 ## v1.3.0
 Spotify playlist quality and extras controls precede Download all and individual track cards. Each available track artwork is displayed independently; missing artwork is retrieved alongside audio matching and published to the active job and persisted download record when found. The existing bounded on-disk artwork cache is reused. Unknown covers remain placeholders until retrieved; no playlist-wide artwork lookup blocks downloads. Individual track enqueue keeps the playlist open. Existing download and signing logic is retained.
+
+## v1.3.1
+Playlist preview now progressively resolves missing artwork for each exact public Spotify track link, without starting a media download. A single background worker and cancellation on link change avoid blocking the playlist. Results update the matching row and native enqueue metadata; known artwork is reused by the download engine. Public rate limits stop artwork prefetch, and unavailable covers keep their placeholder. Browser regression tests simulate initially missing covers and reject stale/mismatched track callbacks.
