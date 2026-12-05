@@ -6,6 +6,7 @@ public final class EngineFailureTest {
         check("Sign in required", "LD-AUTH");
         check("WARNING: No supported JavaScript runtime could be found", "LD-RUNTIME");
         check("ERROR: HTTP Error 429: Too Many Requests", "LD-RATE");
+        if(EngineFailure.describe("HTTP Error 429").contains("wait briefly"))throw new AssertionError("Obsolete automatic wait message");
         check("ERROR: HTTP Error 403: Forbidden", "LD-HTTP");
         check("Connection timed out", "LD-NETWORK");
         check("Requested format is not available", "LD-FORMAT");

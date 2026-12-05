@@ -73,8 +73,14 @@ final class Transfers {
         for (int i=0;i<rows.length();i++) {JSONObject j=rows.optJSONObject(i); if(j.optString("id").equals(id)) return j;}
         return null;
     }
-    static synchronized void queuedMessage(Context ctx,String message){
-        boolean changed=false;for(int i=0;i<rows.length();i++){JSONObject row=rows.optJSONObject(i);if("queued".equals(row.optString("state"))&&!message.equals(row.optString("message"))){put(row,"message",message);changed=true;}}
+    static synchronized void failQueuedForRateLimit(Context ctx){
+        boolean changed=false;
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(row!=null&&"queued".equals(row.optString("state"))){
+                put(row,"state","failed");put(row,"message","YouTube returned a rate limit. Not attempted. Retry this download later. (LD-RATE)");changed=true;
+            }
+        }
         if(changed)save(ctx);
     }
     static synchronized JSONObject claim(Context ctx,java.util.Set<String> excluded) {

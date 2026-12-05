@@ -44,7 +44,7 @@ def main():
     platform = sdk/'platforms'/'android-35'/'android.jar'
     java = Path(os.environ['JAVA_HOME'])/'bin'
     CACHE.mkdir(exist_ok=True)
-    output = options.output or ROOT/'build'/('Linkdrop-1.3.2-'+options.abi+'.apk')
+    output = options.output or ROOT/'build'/('Linkdrop-1.3.3-'+options.abi+'.apk')
     output = output.resolve()
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:

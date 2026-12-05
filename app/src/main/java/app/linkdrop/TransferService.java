@@ -22,7 +22,6 @@ public class TransferService extends Service {
     private static final String CHANNEL="transfers", COMPLETE="download-complete";
     private int lastStart;
     private long lastNotification;
-    private volatile long conservativeUntil;
 
     @Override public void onCreate() {
         super.onCreate();
@@ -76,19 +75,10 @@ public class TransferService extends Service {
         int preferred=getSharedPreferences("settings",0).getInt("parallel",2);
         PowerManager pm=getSystemService(PowerManager.class);ActivityManager am=getSystemService(ActivityManager.class);
         if((pm!=null&&(pm.isPowerSaveMode()||pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE))||(am!=null&&am.isLowRamDevice()))return 1;
-        if(SystemClock.elapsedRealtime()<conservativeUntil)return 1;
         return Math.max(1,Math.min(5,preferred));
     }
-    private final Runnable resumeQueue=()->schedule();
     private synchronized void schedule(){
         if(stopping)return;
-        main.removeCallbacks(resumeQueue);
-        long cooldown=Engine.cooldown();
-        if(cooldown>0&&Transfers.hasQueued()){
-            Transfers.queuedMessage(this,"Waiting before retrying YouTube requests");
-            if(active.isEmpty())getSystemService(NotificationManager.class).notify(NOTIFY,notice("Linkdrop","Waiting for YouTube request cooldown",-1));
-            main.postDelayed(resumeQueue,cooldown+250);return;
-        }
         while(active.size()<Math.min(2,slots())){
             JSONObject j=Transfers.claim(this,active.keySet());if(j==null)break;
             String id=j.optString("id");Engine.Task operation=new Engine.Task();active.put(id,operation);
@@ -119,7 +109,7 @@ public class TransferService extends Service {
             int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
             PowerManager pm=getSystemService(PowerManager.class);
             ActivityManager am=getSystemService(ActivityManager.class);
-            return FragmentPolicy.workers(unmetered,kbps,pm!=null&&pm.isPowerSaveMode(),am!=null&&am.isLowRamDevice(),pm==null?0:pm.getCurrentThermalStatus(),SystemClock.elapsedRealtime()<conservativeUntil);
+            return FragmentPolicy.workers(unmetered,kbps,pm!=null&&pm.isPowerSaveMode(),am!=null&&am.isLowRamDevice(),pm==null?0:pm.getCurrentThermalStatus());
         } catch(RuntimeException e) {return 2;}
     }
     private static String stat(String[] fields,int i){if(i>=fields.length)return "";String v=fields[i].trim();return v.equals("NA")||v.equals("Unknown")?"":v;}
@@ -313,11 +303,13 @@ public class TransferService extends Service {
             Transfers.state(this,id,"done",warning.trim());
             try{completion(id,title,audio);}catch(RuntimeException ignored){/* Notification failure cannot invalidate a saved download. */}
         } catch(Exception e) {
-            if(FragmentPolicy.backOff(e.getMessage()))conservativeUntil=SystemClock.elapsedRealtime()+120_000L;
             synchronized(this) {
                 if("active".equals(j.optString("state"))){
-                    boolean waiting=e.getMessage()!=null&&e.getMessage().contains("(LD-COOLDOWN)");
-                    Transfers.state(this,id,stopping||waiting?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":waiting?"Waiting before retrying YouTube requests":(e.getMessage()==null?"Download interrupted. Try again.":e.getMessage()));
+                    String reason=e.getMessage()==null?"Download interrupted. Try again.":e.getMessage();
+                    Transfers.state(this,id,stopping?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":reason);
+                    // A real server rate limit is not a reason to hammer the rest of a batch.
+                    // No timer or automatic retry; the user can explicitly retry later.
+                    if(!stopping&&RequestGate.requiresUserRetry(reason))Transfers.failQueuedForRateLimit(this);
                 }
             }
         } finally {
@@ -341,6 +333,6 @@ public class TransferService extends Service {
     }
     private synchronized void stopTasks(){stopping=true;for(Engine.Task t:active.values())t.cancel();}
     @Override public void onTimeout(int startId,int fgsType) {stopTasks();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
-    @Override public void onDestroy(){main.removeCallbacks(resumeQueue);stopTasks();worker.shutdownNow();metadata.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){stopTasks();worker.shutdownNow();metadata.shutdownNow();super.onDestroy();}
     @Override public IBinder onBind(Intent intent){return null;}
 }

@@ -112,26 +112,22 @@ final class Engine {
         File home=setup(ctx);
         try { LookupWorker.warm(ctx,home); } catch (IOException ignored) { /* CLI fallback */ }
     }
-    private static final RequestGate gate=new RequestGate();
     private static final java.util.concurrent.Semaphore requests=new java.util.concurrent.Semaphore(2,true);
     private static long lastStart;
-    static long cooldown(){return gate.remaining(android.os.SystemClock.elapsedRealtime());}
-    static void checkCooldown()throws IOException{gate.check(android.os.SystemClock.elapsedRealtime());}
     private static void enter(Task task)throws Exception{
         while(!requests.tryAcquire(250,java.util.concurrent.TimeUnit.MILLISECONDS))task.check();
         try{
             task.check();
             synchronized(Engine.class){
-                checkCooldown();
                 long wait=750-(android.os.SystemClock.elapsedRealtime()-lastStart);
                 if(wait>0)Thread.sleep(wait);
-                task.check();checkCooldown();lastStart=android.os.SystemClock.elapsedRealtime();
+                task.check();lastStart=android.os.SystemClock.elapsedRealtime();
             }
         }catch(Exception ex){requests.release();throw ex;}
     }
     static String lookup(Context ctx,Task task,List<String> args)throws Exception {
         enter(task);
-        try{return lookupRaw(ctx,task,args);}catch(Exception e){gate.record(e.getMessage(),android.os.SystemClock.elapsedRealtime());throw e;}finally{requests.release();}
+        try{return lookupRaw(ctx,task,args);}finally{requests.release();}
     }
     private static String lookupRaw(Context ctx,Task task,List<String> args)throws Exception {
         long started=android.os.SystemClock.elapsedRealtime();
@@ -159,12 +155,12 @@ final class Engine {
 
     static String run(Context ctx, Task task, List<String> args, Line progress) throws Exception {
         enter(task);
-        try{return runRaw(ctx,task,args,progress);}catch(Exception e){gate.record(e.getMessage(),android.os.SystemClock.elapsedRealtime());throw e;}finally{requests.release();}
+        try{return runRaw(ctx,task,args,progress);}finally{requests.release();}
     }
     private static String runRaw(Context ctx, Task task, List<String> args, Line progress) throws Exception {
         task.check();
         File home = setup(ctx);
-        task.check();checkCooldown();
+        task.check();
         String nativeDir = ctx.getApplicationInfo().nativeLibraryDir;
         List<String> command=new ArrayList<>(Arrays.asList(nativeDir+"/libpython.so",new File(home,"yt-dlp.pyz").toString()));
         command.addAll(lookupArgs(ctx,home,args));

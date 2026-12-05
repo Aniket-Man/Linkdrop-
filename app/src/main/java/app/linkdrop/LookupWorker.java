@@ -42,7 +42,7 @@ final class LookupWorker {
     }
     static synchronized void warm(Context ctx,File home)throws IOException {ensure(ctx,home);expire();}
     static synchronized String request(Context ctx,File home,Engine.Task task,List<String> args)throws Exception {
-        task.check();try{Engine.checkCooldown();}catch(IOException e){throw new Rejected(e.getMessage());}ensure(ctx,home);cancelIdle();
+        task.check();ensure(ctx,home);cancelIdle();
         Process p=process;long id=++sequence;
         AtomicBoolean timedOut=new AtomicBoolean(false);
         ScheduledFuture<?> deadline=clock.schedule(()->{timedOut.set(true);p.destroyForcibly();},65,TimeUnit.SECONDS);

@@ -8,7 +8,7 @@ final class EngineFailure {
         String s=raw.toLowerCase(Locale.ROOT);
         if (s.contains("private video") || s.contains("members-only") || s.contains("members only") || s.contains("age-restricted") || s.contains("confirm your age"))
             return "This video has access restrictions. LinkDrop needs no account, but cannot retrieve restricted formats. (LD-ACCESS)";
-        if (s.contains("http error 429") || s.contains("too many requests")) return "YouTube is temporarily limiting requests. New downloads will wait briefly; try again later. No API key is needed. (LD-RATE)";
+        if (s.contains("http error 429") || s.contains("too many requests")) return "YouTube is temporarily limiting requests. Retry later. No API key is needed. (LD-RATE)";
         if (s.contains("not a bot") || s.contains("confirm you're not a robot") || s.contains("confirm you’re not a bot") || s.contains("captcha") )
             return "YouTube is asking for verification. LinkDrop does not require an API key or login, but cannot complete this request. Try later or use the official app. (LD-VERIFY)";
         if (s.contains("sign in") || s.contains("sign-in") || s.contains("login required"))
