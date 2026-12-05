@@ -11,7 +11,7 @@ def main():
     from mutagen.flac import FLAC,Picture
     from mutagen.oggopus import OggOpus
     from mutagen.oggvorbis import OggVorbis
-    tags=json.loads(metadata)
+    tags=json.loads(Path(metadata[1:]).read_text(encoding="utf-8") if metadata.startswith("@") else metadata)
     source,destination=Path(source),Path(destination)
     if source.resolve()==destination.resolve(): raise ValueError("Source and destination must differ")
     original=File(source)

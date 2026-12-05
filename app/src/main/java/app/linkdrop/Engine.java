@@ -239,16 +239,18 @@ final class Engine {
         File wheel=mutagenWheel(ctx,home);
         String script=text(ctx.getAssets().open("tag_mp4.py"));
         String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
-        List<String> cmd=Arrays.asList(nativeDir+"/libpython.so","-u","-c",script,wheel.getPath(),file.getPath(),output.getPath(),artwork==null?"":artwork.getPath(),track.toString());
+        File tagInput=new File(file.getParentFile(),"tag-input.json");
+        Files.write(tagInput.toPath(),track.toString().getBytes(StandardCharsets.UTF_8));
+        List<String> cmd=Arrays.asList(nativeDir+"/libpython.so","-u","-c",script,wheel.getPath(),file.getPath(),output.getPath(),artwork==null?"":artwork.getPath(),"@"+tagInput.getPath());
         ProcessBuilder pb=new ProcessBuilder(cmd).redirectErrorStream(true);configure(ctx,home,pb);
         Process p=pb.start();boolean ok=false;
         try{
             task.attach(p);
             try(InputStream in=p.getInputStream()){byte[] b=new byte[4096];while(in.read(b)!=-1)task.check();}
             int exit=p.waitFor();task.check();
-            if(exit!=0||output.length()==0)throw new IOException("Direct MP4 tagging failed");
+            if(exit!=0||output.length()==0)throw new IOException("Direct audio tagging failed");
             ok=true;return output;
-        }finally{task.detach(p);p.destroy();if(!ok)output.delete();}
+        }finally{task.detach(p);p.destroy();tagInput.delete();if(!ok)output.delete();}
     }
     static String localLyrics(Context ctx,Task task,File file)throws Exception{
         File home=setup(ctx);File wheel=mutagenWheel(ctx,home);
@@ -275,7 +277,10 @@ final class Engine {
         if(ext.equals("mp3"))args.addAll(Arrays.asList("-id3v2_version","3"));
         if(artwork!=null&&ogg)args.addAll(Arrays.asList("-metadata:s:a:0","METADATA_BLOCK_PICTURE="+pictureTag(artwork)));
         if(artwork!=null&&attached)args.addAll(Arrays.asList("-map","1:v:0","-c:v","copy","-disposition:v:0","attached_pic","-metadata:s:v:0","title=Album cover","-metadata:s:v:0","comment=Cover (front)"));
-        for(String key:Arrays.asList("title","artist","album","lyrics"))if(!track.optString(key).isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata",key+"="+track.optString(key)));
+        for(String key:Arrays.asList("title","artist","album","lyrics"))if(!track.optString(key).isEmpty()){
+            if(track.optString(key).getBytes(StandardCharsets.UTF_8).length>100000)throw new IOException("Metadata exceeds process argument limit");
+            args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata",key+"="+track.optString(key)));
+        }
         if(!track.optString("trackUrl").isEmpty())args.addAll(Arrays.asList(ogg?"-metadata:s:a:0":"-metadata","comment="+track.optString("trackUrl")));
         if(ext.equals("m4a")||ext.equals("mp4"))args.addAll(Arrays.asList("-f","mp4"));
         return audioTool(ctx,task,args,output);

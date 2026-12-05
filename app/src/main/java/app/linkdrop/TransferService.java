@@ -113,10 +113,10 @@ public class TransferService extends Service {
             if(o.getString("mode").equals("extract")) args.add("-x");
             String source=j.getString("url");
             boolean music="music".equals(o.optString("mode"));
-            if(music){
-                JSONObject track=o.getJSONObject("track");extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
+            final JSONObject track=music?new JSONObject(o.getJSONObject("track").toString()):null;
+            if(music){extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
                 source=Music.resolve(this,operation,track);
-                if(extras.optBoolean("cover",true)||extras.optBoolean("jpg",false))coverFuture=metadata.submit(()->Engine.normalizeCover(Music.cover(track,folder,operation)));
+                if(extras.optBoolean("cover",true)||extras.optBoolean("jpg",false))coverFuture=metadata.submit(()->Engine.normalizeCover(Music.cover(this,track,folder,operation)));
                 args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));
             }
             int fragments=Math.max(1,fragmentWorkers()/slots());
@@ -152,7 +152,6 @@ public class TransferService extends Service {
             if (outputs==null||outputs.length!=1) throw new IOException("The media file could not be finalized.");
             File file=outputs[0];
             if(music){
-                JSONObject track=o.getJSONObject("track");
                 String quality=o.optString("quality","mp3-320");
                 update(id,title,"Preparing audio quality",-1,true);
                 MusicFinalize.Result converted=MusicFinalize.finish(file,AudioQuality.extension(quality)!=null,
@@ -162,9 +161,13 @@ public class TransferService extends Service {
                 update(id,title,"Adding song information",-1,true);
                 if(extras.optBoolean("lyrics",true)||extras.optBoolean("lrc",true)||extras.optBoolean("txt",false)){
                     update(id,title,"Finding lyrics",-1,true);
-                    try{lyrics=Lyrics.lookup(this,operation,file,track);}catch(Exception ex){operation.check();}
+                    try{lyrics=Lyrics.lookup(this,operation,outputs[0],track);}catch(Exception ex){operation.check();}
                     if(lyrics==null)warning+="Lyrics unavailable. ";
-                    else if(extras.optBoolean("lyrics",true)&&!lyrics.optString("plain").isEmpty())track.put("lyrics",lyrics.optString("plain"));
+                    else {
+                        if(extras.optBoolean("lyrics",true)&&!lyrics.optString("plain").isEmpty())track.put("lyrics",lyrics.optString("plain"));
+                        if(extras.optBoolean("lrc",true)&&lyrics.optString("synced").isEmpty())warning+="Synced lyrics unavailable. ";
+                        if(extras.optBoolean("txt",false)&&lyrics.optString("plain").isEmpty())warning+="Plain lyrics unavailable. ";
+                    }
                 }
                 if(coverFuture!=null)try{savedCover=coverFuture.get(35,TimeUnit.SECONDS);}catch(Exception ex){operation.check();coverFuture.cancel(true);}
                 final File cover=extras.optBoolean("cover",true)?savedCover:null;
@@ -175,6 +178,7 @@ public class TransferService extends Service {
                 if(tagged.fallback)warning+="Song metadata could not be embedded. ";
                 else if(extras.optBoolean("cover",true)&&tagged.coverMissing)warning+=cover==null?"Spotify cover artwork unavailable. ":"Cover was retrieved but embedding failed. ";
                 if(track.has("lyrics")&&!file.getName().startsWith("tagged."))warning+="Lyrics were not embedded. ";
+                if(extras.optBoolean("jpg",false)&&savedCover==null)warning+="Separate artwork unavailable. ";
             }
             String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);

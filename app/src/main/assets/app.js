@@ -33,8 +33,8 @@ function previewThumbnail(url){
   img.onload=()=>{if(img.isConnected&&view==='loading'){img.hidden=false;img.style.display='block';}};
   img.onerror=()=>img.remove();$('loading').prepend(img);img.src=url;
 }
-function analyze(){const value=$('link').value.trim();if(!value){$('link').focus();notice('Paste a YouTube or Spotify link first.');return;}document.activeElement.blur();data=null;clearPreview();stage('loading');Mobile.inspect(value);}
-function reset(){clearPreview();Mobile.clear();data=null;stage('home');refreshJobs();}
+function analyze(){const value=$('link').value.trim();if(!value){$('link').focus();notice('Paste a YouTube or Spotify link first.');return;}clearTimeout(pasteTimer);document.activeElement.blur();data=null;clearPreview();stage('loading');Mobile.inspect(value);}
+function reset(){clearTimeout(pasteTimer);clearPreview();Mobile.clear();data=null;stage('home');refreshJobs();}
 function lookupError(msg){clearPreview();stage('error');$('errText').textContent=msg;}
 function showMedia(media){clearPreview();data=media;$('thumb').parentNode.classList.toggle('music-thumb',Array.isArray(media.musicQualities));musicQuality='original';selection={video:0,audio:0};mode=media.video.length?'video':'audio';$('videoTitle').textContent=media.title;$('metadata').textContent=[media.channel,media.album,duration(media.duration)].filter(Boolean).join(' · ');const img=$('thumb');img.hidden=true;img.onload=()=>{img.hidden=false;};img.onerror=()=>{img.hidden=true;};img.src=media.thumbnail;stage('result');renderFormats();}
 function qualityLabel(id){if(id==='original')return 'Original quality';if(id==='flac')return 'Lossless conversion · FLAC';const [f,b]=id.split('-');return (simpleQuality[id]?simpleQuality[id]+' · ':'')+f.toUpperCase()+' '+(b==='original'?'Original':b+' kbps');}
@@ -87,7 +87,7 @@ document.addEventListener('keydown',e=>{if($('overlay').hidden)return;if(e.key==
 $('linkform').onsubmit=e=>{e.preventDefault();analyze();};$('change').onclick=reset;$('paste').onclick=()=>Mobile.paste();$('tryLookup').onclick=analyze;
 for(const m of ['video','audio'])$(m+'Mode').onclick=()=>{mode=m;renderFormats();};
 $('download').onclick=()=>{if(!data)return;$('download').disabled=true;Mobile.download(mode,selection[mode],musicQuality,JSON.stringify(musicExtras));setTimeout(()=>{$('download').disabled=false;},1500);};
-$('parallel').value=String(Mobile.parallel());$('parallel').onchange=()=>Mobile.parallel(Number($('parallel').value));
+$('parallel').value=String(Mobile.getParallel());$('parallel').onchange=()=>Mobile.setParallel(Number($('parallel').value));
 $('link').addEventListener('paste',()=>{clearTimeout(pasteTimer);pasteTimer=setTimeout(()=>{if(/(?:youtu\.be|youtube\.com|open\.spotify\.com)/i.test($('link').value))analyze();},100);});
 let availableUpdate=null;
 function openUpdates(){help(false);$('updateOverlay').hidden=false;const s=JSON.parse(Mobile.updateSettings());$('installedVersion').textContent=s.version||'';$('autoUpdates').checked=!!s.auto;$('updateNotify').checked=!!s.notify;$('updateWifi').checked=!!s.wifi;$('updateChannel').value=s.channel||'stable';}

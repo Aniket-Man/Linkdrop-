@@ -251,7 +251,7 @@ final class Music {
     private static String pageArtwork(String url,Engine.Task task)throws InterruptedException {
         try{return ogArtwork(get(url,task));}catch(InterruptedException ex){throw ex;}catch(Exception ex){return "";}
     }
-    private static File downloadArtwork(String url,File folder,Engine.Task task)throws Exception{
+    static File downloadArtwork(String url,File folder,Engine.Task task)throws Exception{
         if(!artworkUrl(url))return null;
         task.check();
         File f=new File(folder,"cover.img");
@@ -278,21 +278,21 @@ final class Music {
         }
         return null;
     }
-    static File cover(JSONObject track,File folder,Engine.Task task)throws Exception{
+    static File cover(Context ctx,JSONObject track,File folder,Engine.Task task)throws Exception{
         LinkedHashSet<String> tried=new LinkedHashSet<>();
         String url=track.optString("trackUrl"),art=track.optString("artwork");
-        if(artworkUrl(art)){tried.add(art);File f=downloadArtwork(art,folder,task);if(f!=null)return f;}
+        if(artworkUrl(art)){tried.add(art);File f=ArtworkCache.copyForJob(ctx,art,folder,task);if(f!=null)return f;}
         if(!url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}"))return null;
         try{
             JSONObject e=entity(get("https://open.spotify.com/embed"+URI.create(url).getPath(),task));
             art=entityArtwork(e);
-            if(artworkUrl(art)&&tried.add(art)){File f=downloadArtwork(art,folder,task);if(f!=null)return f;}
+            if(artworkUrl(art)&&tried.add(art)){File f=ArtworkCache.copyForJob(ctx,art,folder,task);if(f!=null)return f;}
         }catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
         art=pageArtwork(url,task);
-        if(artworkUrl(art)&&tried.add(art)){File f=downloadArtwork(art,folder,task);if(f!=null)return f;}
+        if(artworkUrl(art)&&tried.add(art)){File f=ArtworkCache.copyForJob(ctx,art,folder,task);if(f!=null)return f;}
         // Public API fallback comes after known artwork and both public webpages.
         art=oembedArtwork(url,task);
-        if(artworkUrl(art)&&tried.add(art))return downloadArtwork(art,folder,task);
+        if(artworkUrl(art)&&tried.add(art))return ArtworkCache.copyForJob(ctx,art,folder,task);
         return null;
     }
     /** Use the known artist and title, then compare candidate metadata. Do not guess if uncertain. */

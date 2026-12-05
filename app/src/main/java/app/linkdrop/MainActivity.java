@@ -87,7 +87,13 @@ public class MainActivity extends Activity {
                     try{return new WebResourceResponse(type,name.endsWith("ttf")?null:"utf-8",getAssets().open(name));}
                     catch(IOException ignored){return denied();}
                 }
-                if (!r.isForMainFrame() && Music.artworkUrl(url)) return null;
+                if(!r.isForMainFrame()&&Music.artworkUrl(url)){
+                    try{File image=ArtworkCache.fetch(getApplicationContext(),url,new Engine.Task());if(image!=null){
+                        android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;android.graphics.BitmapFactory.decodeFile(image.getPath(),bounds);
+                        return new WebResourceResponse(bounds.outMimeType==null?"image/jpeg":bounds.outMimeType,null,new FileInputStream(image));
+                    }}catch(Exception ignored){}
+                    return denied();
+                }
                 if (!r.isForMainFrame() && url.matches("https://i\\.ytimg\\.com/vi/[A-Za-z0-9_-]{11}/mqdefault\\.jpg")) return null;
                 return denied();
             }
@@ -229,8 +235,8 @@ public class MainActivity extends Activity {
                 catch(Exception ex){runOnUiThread(()->js("updateStatus("+JSONObject.quote(ex.getMessage()==null?"Update download failed. Retry.":ex.getMessage())+")"));}});
         });}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->{try{UpdateManager.install(MainActivity.this);}catch(Exception ex){message(ex.getMessage());}});}
-        @JavascriptInterface public int parallel(){return getSharedPreferences("settings",0).getInt("parallel",2);}
-        @JavascriptInterface public void parallel(int n){if(n==1||n==2||n==3||n==5)getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();}
+        @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",2);}
+        @JavascriptInterface public void setParallel(int n){if(n==1||n==2||n==3||n==5)getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();}
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}
         @JavascriptInterface public void cancel(String id){runOnUiThread(()->startTransfers(id));}
         @JavascriptInterface public void retry(String id){runOnUiThread(()->{if(Transfers.retry(MainActivity.this,id))startTransfers(null);});}

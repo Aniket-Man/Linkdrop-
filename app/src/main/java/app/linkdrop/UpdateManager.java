@@ -138,11 +138,12 @@ final class UpdateManager {
             try(InputStream in=new FileInputStream(part)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1)md.update(b,0,n);}
             if(!sha.equals(hex(md.digest()))){part.delete();throw new IOException("Update checksum mismatch");}
             PackageManager pm=ctx.getPackageManager();
-            PackageInfo archive=pm.getPackageArchiveInfo(part.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
-            // Some Android implementations require an .apk suffix when parsing an archive.
-            java.nio.file.Files.move(part.toPath(),ready.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            archive=pm.getPackageArchiveInfo(ready.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
-            if(archive==null||!ctx.getPackageName().equals(archive.packageName)||archive.getLongVersionCode()!=info.getLong("versionCode")||!certs(archive).equals(certs(pm.getPackageInfo(ctx.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES)))){ready.delete();throw new IOException("Update package or signing certificate mismatch");}
+            // Package parsing requires an APK extension. Never expose an unverified file to the installer.
+            File candidate=new File(ctx.getCacheDir(),"candidate-update.apk");
+            java.nio.file.Files.move(part.toPath(),candidate.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            PackageInfo archive=pm.getPackageArchiveInfo(candidate.getAbsolutePath(),PackageManager.GET_SIGNING_CERTIFICATES);
+            if(archive==null||!ctx.getPackageName().equals(archive.packageName)||archive.getLongVersionCode()!=info.getLong("versionCode")||!certs(archive).equals(certs(pm.getPackageInfo(ctx.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES)))){candidate.delete();throw new IOException("Update package or signing certificate mismatch");}
+            java.nio.file.Files.move(candidate.toPath(),ready.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             prefs(ctx).edit().remove("partialHash").apply();progress.update(total,total);return ready;
         }finally{downloading.set(false);}
     }

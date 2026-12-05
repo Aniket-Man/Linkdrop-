@@ -34,7 +34,7 @@ jobs:
           javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest}.java
           for test in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$test; done
           node --check app/src/main/assets/app.js
-          python3 -m py_compile tools/build.py app/src/main/assets/lookup_worker.py
+          python3 -m py_compile tools/build.py tools/update_manifest.py app/src/main/assets/lookup_worker.py app/src/main/assets/tag_mp4.py app/src/main/assets/read_lyrics.py
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -70,6 +70,7 @@ jobs:
           set -euo pipefail
           if ! command -v ffmpeg >/dev/null; then sudo apt-get update && sudo apt-get install -y ffmpeg; fi
           PYTHONPATH="$PWD/.runtime-cache/mutagen.whl" python3 tests/test_mp4_artwork.py
+          PYTHONPATH="$PWD/.runtime-cache/mutagen.whl" python3 tests/test_music_tags.py
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
