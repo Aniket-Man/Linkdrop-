@@ -45,7 +45,7 @@ final class Transfers {
     }
     private static JSONObject newJob(JSONObject media,JSONObject option) throws JSONException {
         return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):media.getString("title"),
-            "option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):media.optString("thumbnail"));
+            "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):media.optString("thumbnail"));
     }
     private static JSONObject duplicate(JSONObject candidate){
         JSONObject option=candidate.optJSONObject("option");if(option==null)return null;

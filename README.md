@@ -100,3 +100,6 @@ Raw transfer bytes, speed and ETA are kept separately from post-processing; fina
 
 ## v1.2.8
 Dedicated Updates tab and header shortcut replace help-sheet access. New-version prompts are deferred while media downloads or other dialogs are active and shown once per version. Android notifications open the update page. Update transfers support progress, pause/resume and explicit signature-verified installation. Existing permanent signing and public release verification are retained.
+
+## v1.2.9
+Download cards and detail headers now distinguish YouTube (landscape 16:9, including audio-only downloads) from Spotify (square artwork). New YouTube downloads retain the actual channel name; older records without channel metadata continue to work. Long titles are clamped in the detail header and can be expanded without losing progress. No changes to extraction, merging, lyrics or signing. Regression coverage includes multiple mobile widths, both media types, existing downloads and the updater.

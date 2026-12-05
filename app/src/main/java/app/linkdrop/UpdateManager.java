@@ -23,7 +23,7 @@ final class UpdateManager {
     interface Progress {void update(long bytes,long total);}
     static android.content.SharedPreferences prefs(Context c){return c.getSharedPreferences("settings",0);}
     static long installedCode(Context c)throws Exception{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).getLongVersionCode();}
-    static String version(Context c){try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionName;}catch(Exception ex){return "1.2.8";}}
+    static String version(Context c){try{return c.getPackageManager().getPackageInfo(c.getPackageName(),0).versionName;}catch(Exception ex){return "1.2.9";}}
     static boolean safeAsset(String url){
         return url!=null&&url.startsWith(ROOT)&&Pattern.matches("v[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?/(?:Linkdrop-[A-Za-z0-9.-]+-arm64\\.apk|update\\.json)",url.substring(ROOT.length()));
     }
@@ -36,7 +36,7 @@ final class UpdateManager {
         URL url=new URL(input);
         if(!api&&!safeAsset(input)&&!LATEST.equals(input))throw new IOException("Unexpected release asset");
         for(int i=0;i<5;i++){
-            HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","LinkDrop-Updater/1.2.8");c.setRequestProperty("Accept-Encoding","identity");c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");
+            HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(8000);c.setReadTimeout(15000);c.setRequestProperty("User-Agent","LinkDrop-Updater/1.2.9");c.setRequestProperty("Accept-Encoding","identity");c.setUseCaches(false);c.setRequestProperty("Cache-Control","no-cache");
             if(api){c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");}
             if(offset>0)c.setRequestProperty("Range","bytes="+offset+"-");
             int status=c.getResponseCode();

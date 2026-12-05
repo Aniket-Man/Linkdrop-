@@ -90,11 +90,23 @@ function renderFormats(){
   updateChosen();$('download').disabled=false;
 }
 function empty(full){const row=el('div','empty');const tile=el('span','tile');tile.append(icon('tray'));const box=el('div');box.append(el('strong','','No downloads yet'),el('p','',full?'Paste or share a YouTube or Spotify link to get started.':'Your saved videos and audio will appear here.'));row.append(tile,box);return row;}
+// A YouTube audio-only download still uses its original video thumbnail.
+function jobMedia(j){
+  const music=j.option.mode==='music',track=j.option.track||{};
+  return {kind:music?'spotify':'youtube',source:music?'Spotify':'YouTube',
+    creator:String(music?(track.artist||j.option.detail||''):(j.channel||'')).trim()};
+}
+function jobThumbnail(j){
+  const m=jobMedia(j),tile=el('span','tile media-art '+m.kind+'-art');
+  tile.append(icon(m.kind==='youtube'?'video':'audio'));
+  if(j.thumbnail){const img=el('img','job-cover');img.alt='';img.onerror=()=>img.remove();img.src=j.thumbnail;tile.append(img);}
+  return tile;
+}
 function jobRow(j,snap){
-  const row=el('article','job'),line=el('div','jobrow'),tile=el('span','tile');row.dataset.job=j.id;row.dataset.state=j.state;
-  tile.append(icon(j.option.mode==='video'?'video':'audio'));if(j.thumbnail){const img=el('img','job-cover');img.alt='';img.onerror=()=>img.remove();img.src=j.thumbnail;tile.append(img);}
+  const m=jobMedia(j),row=el('article','job '+m.kind+'-job'),line=el('div','jobrow'),tile=jobThumbnail(j);row.dataset.job=j.id;row.dataset.state=j.state;
   const live=j.progress||{},info=el('div','info'),status={done:'Saved to Downloads/Linkdrop',failed:'Failed',canceled:'Canceled',queued:'Waiting in queue',active:live.phase||'Starting'};
-  info.append(el('strong','',j.title),el('p','status',[j.option.label,status[j.state]].filter(Boolean).join(' · ')));
+  const name=el('strong','job-title',j.title);name.title=j.title;info.append(name);
+  info.append(el('p','job-source',[m.source,m.creator].filter(Boolean).join(' · ')),el('p','status',[j.option.label,status[j.state]].filter(Boolean).join(' · ')));
   const openDetails=el('button','job-info-button');openDetails.type='button';openDetails.setAttribute('aria-label','View download details for '+j.title);openDetails.append(tile,info);openDetails.onclick=()=>openJob(j.id);line.append(openDetails);
   const more=el('button','job-menu');more.type='button';more.setAttribute('aria-label','Download actions for '+j.title);more.setAttribute('aria-expanded','false');more.append(icon('more'));line.append(more);row.append(line);
   const menu=el('div','job-actions');menu.hidden=true;const action=j.state==='done'?'Open file':['failed','canceled'].includes(j.state)?'Retry download':'Cancel download';
@@ -118,8 +130,9 @@ function refreshJobs(){let str;try{str=Mobile.jobs();}catch{return;}if(str===job
     [...list.children].forEach(row=>{if(!keep.has(row))row.remove();});
   }
 }
-function closeJob(){currentJobId=null;$('jobOverlay').hidden=true;document.body.classList.remove('detail-open');$('jobDetails').dataset.key='';}
-function openJob(id){currentJobId=id;$('jobOverlay').hidden=false;document.body.classList.add('detail-open');try{latestJobs=(JSON.parse(Mobile.jobs()).jobs||[]);}catch{}$('jobDetails').dataset.key='';drawJob();}
+let expandedJobTitle=false;
+function closeJob(){currentJobId=null;expandedJobTitle=false;$('jobOverlay').hidden=true;document.body.classList.remove('detail-open');$('jobDetails').dataset.key='';}
+function openJob(id){if(currentJobId!==id)expandedJobTitle=false;currentJobId=id;$('jobOverlay').hidden=false;document.body.classList.add('detail-open');try{latestJobs=(JSON.parse(Mobile.jobs()).jobs||[]);}catch{}$('jobDetails').dataset.key='';drawJob();}
 function drawJob(){
  const j=latestJobs.find(v=>v.id===currentJobId),root=$('jobDetails');if(!j){root.replaceChildren(el('p','','Download not found'));return;}
  const p=j.state==='done'?(j.summary||{}):(j.progress||{}),assets=j.assets||{},music=j.option.mode==='music',audio=j.option.mode!=='video',phase=p.phase||'',done=j.state==='done',active=j.state==='active';
@@ -132,7 +145,18 @@ function drawJob(){
  const key=JSON.stringify([j.id,j.state,phase,j.message,assets,done?j.summary:null]);
  if(root.dataset.key===key){patchDetail(root,p);return;}root.dataset.key=key;
  const oldScroll=root.scrollTop;root.replaceChildren();
- const head=el('div','detail-media'),tile=el('span','tile');tile.append(icon(audio?'audio':'video'));if(j.thumbnail){const img=el('img','job-cover');img.alt='';img.onerror=()=>img.remove();img.src=j.thumbnail;tile.append(img);}const title=el('div');title.append(el('h3','',j.title),el('p','',j.option.label),el('p','detail-status',done?'Download complete':j.state==='queued'?'Waiting in queue':active?phase:j.state==='failed'?'Download failed':'Canceled'));head.append(tile,title);root.append(head);
+ const m=jobMedia(j),head=el('div','detail-media '+m.kind+'-detail'),tile=jobThumbnail(j),title=el('div','detail-media-text'),name=el('h3','detail-title',j.title);
+ name.id='detailMediaTitle';name.title=j.title;name.classList.toggle('expanded',expandedJobTitle);title.append(name);
+ const expand=el('button','detail-title-toggle',expandedJobTitle?'Show less':'Show full title');expand.type='button';expand.setAttribute('aria-controls',name.id);expand.setAttribute('aria-expanded',String(expandedJobTitle));expand.hidden=true;
+ expand.onclick=()=>{expandedJobTitle=!expandedJobTitle;name.classList.toggle('expanded',expandedJobTitle);expand.textContent=expandedJobTitle?'Show less':'Show full title';expand.setAttribute('aria-expanded',String(expandedJobTitle));};
+ title.append(expand);
+ if(m.kind==='spotify'&&m.creator)title.append(el('p','detail-creator',m.creator));
+ title.append(el('p','detail-source',[m.source,m.kind==='youtube'?m.creator:'',j.option.label].filter(Boolean).join(' · ')),
+   el('p','detail-status',done?'Download complete':j.state==='queued'?'Waiting in queue':active?phase:j.state==='failed'?'Download failed':'Canceled'));
+ head.append(tile,title);root.append(head);
+ // Measure the clamped title itself, rather than guessing from character count.
+ expand.hidden=!expandedJobTitle&&name.scrollHeight<=name.clientHeight+1;
+
  const timeline=el('div','detail-timeline');
  steps.forEach((label,i)=>{
    let state=i<index?'complete':i===index&&active?'current':'waiting';
