@@ -302,11 +302,18 @@ final class Music {
         for(String word:Arrays.asList("cover","karaoke","reaction","remix","live","slowed","sped up","instrumental"))if(contains(ct,word)&&!contains(title,word))return false;
         long d=t.optLong("duration"),actual=candidate.optLong("duration");return d<=0||actual<=0||Math.abs(d-actual)<=Math.max(8,d/20);
     }
+    private static final Map<String,String> resolved=new LinkedHashMap<String,String>(16,.75f,true){
+        protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>32;}
+    };
     static String resolve(Context ctx,Engine.Task task,JSONObject t)throws Exception{
         enrich(t,task);String artist=t.getString("artist"),title=t.getString("title");
+        String cacheKey=t.optString("trackUrl")+"|"+artist+"|"+title+"|"+t.optLong("duration");
+        synchronized(resolved){String saved=resolved.get(cacheKey);if(saved!=null)return saved;}
         JSONObject search=new JSONObject(Engine.lookup(ctx,task,Arrays.asList("--flat-playlist","--dump-single-json","--skip-download","--","ytsearch5:"+artist+" "+title+" official audio")));
         JSONArray entries=search.optJSONArray("entries");if(entries!=null)for(int i=0;i<entries.length();i++){
-            JSONObject c=entries.optJSONObject(i);if(c!=null&&matches(t,c)&&c.optString("id").matches("[A-Za-z0-9_-]{11}"))return "https://www.youtube.com/watch?v="+c.getString("id");
+            JSONObject c=entries.optJSONObject(i);if(c!=null&&matches(t,c)&&c.optString("id").matches("[A-Za-z0-9_-]{11}")){
+                String url="https://www.youtube.com/watch?v="+c.getString("id");synchronized(resolved){resolved.put(cacheKey,url);}return url;
+            }
         }
         throw new IOException("No confident audio match. Try a permitted direct YouTube link instead.");
     }

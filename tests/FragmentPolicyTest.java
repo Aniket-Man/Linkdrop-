@@ -12,7 +12,7 @@ public class FragmentPolicyTest {
         eq(1,FragmentPolicy.workers(true,80000,false,false,3,false));
         eq(1,FragmentPolicy.workers(true,80000,false,false,0,true));
         if(!FragmentPolicy.backOff("(LD-VERIFY)")||FragmentPolicy.refreshCached("(LD-VERIFY)")||
-           !FragmentPolicy.refreshCached("(LD-FORMAT)")||FragmentPolicy.refreshCached("(LD-AUTH)"))
+           !FragmentPolicy.refreshCached("(LD-FORMAT)")||FragmentPolicy.refreshCached("(LD-AUTH)")||FragmentPolicy.refreshCached("(LD-HTTP)")||!FragmentPolicy.backOff("(LD-RATE)"))
             throw new AssertionError("retry classification");
         System.out.println("FragmentPolicy: passed");
     }

@@ -77,9 +77,17 @@ public class TransferService extends Service {
         if(SystemClock.elapsedRealtime()<conservativeUntil)return 1;
         return Math.max(1,Math.min(5,preferred));
     }
+    private final Runnable resumeQueue=()->schedule();
     private synchronized void schedule(){
         if(stopping)return;
-        while(active.size()<slots()){
+        main.removeCallbacks(resumeQueue);
+        long cooldown=Engine.cooldown();
+        if(cooldown>0&&Transfers.hasQueued()){
+            Transfers.queuedMessage(this,"Waiting before retrying YouTube requests");
+            if(active.isEmpty())getSystemService(NotificationManager.class).notify(NOTIFY,notice("Linkdrop","Waiting for YouTube request cooldown",-1));
+            main.postDelayed(resumeQueue,cooldown+250);return;
+        }
+        while(active.size()<Math.min(2,slots())){
             JSONObject j=Transfers.claim(this,active.keySet());if(j==null)break;
             String id=j.optString("id");Engine.Task operation=new Engine.Task();active.put(id,operation);
             worker.submit(()->{try{runJob(j,operation);}finally{main.post(()->{synchronized(this){active.remove(id);schedule();}});}});
@@ -137,7 +145,9 @@ public class TransferService extends Service {
                 }
                 args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));
             }
-            update(id,title,"Downloading media",-1,true);
+            final boolean video="video".equals(o.optString("mode"));
+            final boolean split=video&&o.optString("selector").contains("+");
+            update(id,title,video?"Downloading video":"Downloading audio",-1,true);
             int fragments=Math.max(1,fragmentWorkers()/slots());
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
@@ -145,9 +155,9 @@ public class TransferService extends Service {
                 if(line.startsWith("LD|")) {
                     String[] f=line.split("\\|",-1); int pct=-1;
                     try {pct=Math.max(0,Math.min(100,(int)Double.parseDouble(f[1].replace("%","").trim())));} catch(Exception ignored) {}
-                    update(id,title,f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading media",pct,false,stat(f,3),stat(f,4),stat(f,5));
+                    update(id,title,!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video",pct,false,stat(f,3),stat(f,4),stat(f,5));
                 } else if (line.contains("LD_PROCESS")||line.startsWith("[Merger]")||line.startsWith("[ExtractAudio]")) {
-                    update(id,title,"Finishing media",-1,true);
+                    update(id,title,split?"Merging video and audio":"Finishing media",-1,true);
                 }
             };
             String fresh=music?null:Engine.freshInfo(source);
@@ -172,7 +182,7 @@ public class TransferService extends Service {
                     catch(IOException ex){
                         operation.check();
                         // Network-only retries. Never retry auth, verification, 403 or service limits automatically.
-                        if(attempt>=2||ex.getMessage()==null||!ex.getMessage().contains("LD-NETWORK"))throw ex;
+                        if(attempt>=1||ex.getMessage()==null||!ex.getMessage().contains("LD-NETWORK"))throw ex;
                         update(id,title,"Connection interrupted; retrying",-1,true);
                         long wait=2000L<<attempt;
                         for(long delay=0;delay<wait;delay+=250){operation.check();Thread.sleep(250);}
@@ -303,6 +313,6 @@ public class TransferService extends Service {
     }
     private synchronized void stopTasks(){stopping=true;for(Engine.Task t:active.values())t.cancel();}
     @Override public void onTimeout(int startId,int fgsType) {stopTasks();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
-    @Override public void onDestroy(){stopTasks();worker.shutdownNow();metadata.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){main.removeCallbacks(resumeQueue);stopTasks();worker.shutdownNow();metadata.shutdownNow();super.onDestroy();}
     @Override public IBinder onBind(Intent intent){return null;}
 }

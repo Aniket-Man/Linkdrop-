@@ -8,15 +8,16 @@ final class EngineFailure {
         String s=raw.toLowerCase(Locale.ROOT);
         if (s.contains("private video") || s.contains("members-only") || s.contains("members only") || s.contains("age-restricted") || s.contains("confirm your age"))
             return "This video has access restrictions. LinkDrop needs no account, but cannot retrieve restricted formats. (LD-ACCESS)";
-        if (s.contains("not a bot") || s.contains("confirm you're not a robot") || s.contains("confirm you’re not a bot") || s.contains("captcha") || s.contains("http error 429") || s.contains("too many requests"))
-            return "YouTube is limiting automated requests. LinkDrop does not require login. Try later or use the official app. (LD-VERIFY)";
+        if (s.contains("http error 429") || s.contains("too many requests")) return "YouTube is temporarily limiting requests. New downloads will wait briefly; try again later. No API key is needed. (LD-RATE)";
+        if (s.contains("not a bot") || s.contains("confirm you're not a robot") || s.contains("confirm you’re not a bot") || s.contains("captcha") )
+            return "YouTube is asking for verification. LinkDrop does not require an API key or login, but cannot complete this request. Try later or use the official app. (LD-VERIFY)";
         if (s.contains("sign in") || s.contains("sign-in") || s.contains("login required"))
             return "YouTube requires authentication for this request. LinkDrop has no account requirement. (LD-AUTH)";
         if (s.contains("challenge solving failed") || s.contains("no supported javascript runtime") || s.contains("javascript runtime") || s.contains("ejs") || s.contains("quickjs") || s.contains("signature extraction failed") || s.contains("nsig extraction failed"))
             return "The local JavaScript extraction engine could not process this video. (LD-RUNTIME)";
         if (s.contains("requested format is not available") || s.contains("no video formats found"))
             return "No supported format was returned. Look up the link again. (LD-FORMAT)";
-        if (s.contains("403")) return "YouTube declined this request (HTTP 403). Try later. (LD-HTTP)";
+        if (s.contains("403")) return "YouTube declined the media request (HTTP 403). Try later or check a different permitted link. (LD-HTTP)";
         if (s.contains("timed out") || s.contains("unreachable") || s.contains("name resolution") || s.contains("getaddrinfo") || s.contains("connection reset") || s.contains("temporary failure"))
             return "Could not reach YouTube. Check your connection and try again. (LD-NETWORK)";
         if (s.contains("certificate verify failed") || s.contains("ssl:") || s.contains("sslerror"))

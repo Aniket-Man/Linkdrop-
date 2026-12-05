@@ -10,10 +10,10 @@ final class FragmentPolicy {
         return 3;
     }
     static boolean backOff(String message) {
-        return message!=null&&(message.contains("(LD-VERIFY)")||message.contains("(LD-HTTP)")||message.contains("(LD-NETWORK)"));
+        return message!=null&&(message.contains("(LD-RATE)")||message.contains("(LD-VERIFY)")||message.contains("(LD-HTTP)")||message.contains("(LD-NETWORK)"));
     }
     static boolean refreshCached(String message) {
-        return message!=null&&(message.contains("(LD-FORMAT)")||message.contains("(LD-HTTP)")||message.contains("(LD-ENGINE)"));
+        return message!=null&&(message.contains("(LD-FORMAT)"));
     }
     private FragmentPolicy(){}
 }

@@ -5,7 +5,7 @@ public final class EngineFailureTest {
         check("Sign in to confirm your age", "LD-ACCESS");
         check("Sign in required", "LD-AUTH");
         check("WARNING: No supported JavaScript runtime could be found", "LD-RUNTIME");
-        check("ERROR: HTTP Error 429: Too Many Requests", "LD-VERIFY");
+        check("ERROR: HTTP Error 429: Too Many Requests", "LD-RATE");
         check("ERROR: HTTP Error 403: Forbidden", "LD-HTTP");
         check("Connection timed out", "LD-NETWORK");
         check("Requested format is not available", "LD-FORMAT");
