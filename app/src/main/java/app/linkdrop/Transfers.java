@@ -74,11 +74,14 @@ final class Transfers {
     static synchronized boolean retry(Context ctx,String id) {
         JSONObject j=get(id);
         if (j==null||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
-        put(j,"state","queued"); j.remove("message"); save(ctx); return true;
+        put(j,"state","queued"); j.remove("message");j.remove("assets"); save(ctx); return true;
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
         JSONObject j=get(id); if (j==null) return;
         put(j,"state",state); put(j,"message",message); if(!"active".equals(state))progress.remove(id); save(ctx);
+    }
+    static synchronized void assets(Context ctx,String id,JSONObject report){
+        JSONObject j=get(id);if(j==null)return;put(j,"assets",report);save(ctx);
     }
     static synchronized void uri(Context ctx,String id,Uri uri) {
         JSONObject j=get(id); if (uri==null) j.remove("uri"); else put(j,"uri",uri.toString()); save(ctx);

@@ -252,12 +252,12 @@ final class Engine {
             ok=true;return output;
         }finally{task.detach(p);p.destroy();tagInput.delete();if(!ok)output.delete();}
     }
-    static String localLyrics(Context ctx,Task task,File file)throws Exception{
+    static JSONObject localLyricsInfo(Context ctx,Task task,File file)throws Exception{
         File home=setup(ctx);File wheel=mutagenWheel(ctx,home);
         String script=text(ctx.getAssets().open("read_lyrics.py"));
         ProcessBuilder pb=new ProcessBuilder(ctx.getApplicationInfo().nativeLibraryDir+"/libpython.so","-u","-c",script,wheel.getPath(),file.getPath()).redirectErrorStream(true);
         configure(ctx,home,pb);Process process=pb.start();
-        try{task.attach(process);String result;try(InputStream in=process.getInputStream()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){task.check();if(bytes.size()+n>100000)throw new IOException("Lyrics too large");bytes.write(b,0,n);}result=bytes.toString("UTF-8");}int status=process.waitFor();task.check();return status==0?new JSONObject(result).optString("plain"):"";}
+        try{task.attach(process);String result;try(InputStream in=process.getInputStream()){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] b=new byte[4096];int n;while((n=in.read(b))!=-1){task.check();if(bytes.size()+n>450000)throw new IOException("Lyrics too large");bytes.write(b,0,n);}result=bytes.toString("UTF-8");}int status=process.waitFor();task.check();return status==0?new JSONObject(result):new JSONObject();}
         finally{task.detach(process);process.destroyForcibly();}
     }
     static File tagMusic(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{

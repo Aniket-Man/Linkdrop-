@@ -19,6 +19,7 @@ import java.util.concurrent.*;
 public class MainActivity extends Activity {
     private WebView web;
     private boolean ready,openedDownloads;
+    private String openedJob;
     private String incoming,lookupUrl;
     private volatile JSONObject media;
     private Engine.Task lookup;
@@ -114,7 +115,7 @@ public class MainActivity extends Activity {
             if(text==null && intent.getClipData()!=null && intent.getClipData().getItemCount()>0)
                 text=intent.getClipData().getItemAt(0).getText();
             incoming=text==null?"":text.toString(); openedDownloads=false;
-        } else if ("app.linkdrop.DOWNLOADS".equals(intent.getAction())) openedDownloads=true;
+        } else if ("app.linkdrop.DOWNLOADS".equals(intent.getAction())) {openedDownloads=true;openedJob=intent.getStringExtra("jobId");}
         else if(UpdateManager.ACTION.equals(intent.getAction())){updateOnOpen=true;if(ready){updateOnOpen=false;js("openUpdates()");checkUpdates(true);}}
         dispatch();
     }
@@ -124,7 +125,7 @@ public class MainActivity extends Activity {
             String value=incoming; incoming=null;
             String url=Video.url(value);
             js("incoming("+JSONObject.quote(url==null?"":url)+")");
-        } else if(openedDownloads) js("page('library')");
+        } else if(openedDownloads){js("page('library')");if(openedJob!=null){js("openJob("+JSONObject.quote(openedJob)+")");openedJob=null;}}
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);accept(i);}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("url",lookupUrl);b.putBoolean("downloads",openedDownloads);}

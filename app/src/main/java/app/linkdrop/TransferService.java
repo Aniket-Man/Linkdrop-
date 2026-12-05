@@ -19,7 +19,7 @@ public class TransferService extends Service {
     private volatile boolean stopping;
     private final Handler main=new Handler(Looper.getMainLooper());
     private static final int NOTIFY=51;
-    private static final String CHANNEL="transfers";
+    private static final String CHANNEL="transfers", COMPLETE="download-complete";
     private int lastStart;
     private long lastNotification;
     private volatile long conservativeUntil;
@@ -29,6 +29,7 @@ public class TransferService extends Service {
         Transfers.init(this);
         NotificationChannel ch=new NotificationChannel(CHANNEL,"Downloads",NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
+        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(COMPLETE,"Completed downloads",NotificationManager.IMPORTANCE_DEFAULT));
     }
     private PendingIntent pending(Intent i,int n,boolean service) {
         int flags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
@@ -42,6 +43,14 @@ public class TransferService extends Service {
         // Individual cancellation is handled in the persistent download list.
         return b.build();
     }
+    private void completion(String id,String title,boolean audio){
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
+        Intent open=new Intent(this,MainActivity.class).setAction("app.linkdrop.DOWNLOADS").putExtra("jobId",id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Notification n=new Notification.Builder(this,COMPLETE).setSmallIcon(R.drawable.notify).setContentTitle("Download complete")
+            .setContentText(title).setStyle(new Notification.BigTextStyle().bigText(title+" · "+(audio?"Audio":"Video")+" saved to Downloads/Linkdrop"))
+            .setAutoCancel(true).setContentIntent(pending(open,id.hashCode(),false)).setGroup("linkdrop.completed").setColor(0xff31584c).build();
+        getSystemService(NotificationManager.class).notify(id,52,n);
+    }
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         lastStart=startId;
         startForeground(NOTIFY,notice("Linkdrop","Preparing downloads",-1),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
@@ -53,6 +62,11 @@ public class TransferService extends Service {
         JSONObject j=id==null?null:Transfers.get(id);if(j==null)return;
         String state=j.optString("state");
         if(!state.equals("active")&&!state.equals("queued"))return;
+        if(!j.optString("uri").isEmpty()){
+            try(android.database.Cursor c=getContentResolver().query(Uri.parse(j.optString("uri")),new String[]{MediaStore.Downloads.IS_PENDING},null,null,null)){
+                if(c!=null&&c.moveToFirst()&&c.getInt(0)==0)return;
+            }catch(Exception ignored){}
+        }
         Transfers.state(this,id,"canceled","");
         Engine.Task t=active.get(id);if(t!=null)t.cancel();
     }
@@ -100,7 +114,7 @@ public class TransferService extends Service {
         String id=j.optString("id"),title=j.optString("title");
         File folder=new File(new File(getCacheDir(),"jobs"),id);
         Uri pending=null; String warning=""; boolean originalFallback=false;
-        Future<File> coverFuture=null; File savedCover=null; JSONObject lyrics=null; JSONObject extras=null;
+        Future<File> coverFuture=null; File savedCover=null; JSONObject lyrics=null; JSONObject extras=null; JSONObject report=new JSONObject();
         try {
             if (!folder.mkdirs()&&!folder.isDirectory()) throw new IOException("Could not create temporary download folder.");
             if(folder.getUsableSpace()<32L*1024*1024)throw new IOException("Not enough free storage to start download.");
@@ -115,6 +129,7 @@ public class TransferService extends Service {
             boolean music="music".equals(o.optString("mode"));
             final JSONObject track=music?new JSONObject(o.getJSONObject("track").toString()):null;
             if(music){extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
+                update(id,title,"Finding matching audio",-1,true);
                 source=Music.resolve(this,operation,track);
                 if(extras.optBoolean("cover",true)||extras.optBoolean("jpg",false)){
                     final JSONObject artworkTrack=new JSONObject(track.toString());
@@ -122,6 +137,7 @@ public class TransferService extends Service {
                 }
                 args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));
             }
+            update(id,title,"Downloading media",-1,true);
             int fragments=Math.max(1,fragmentWorkers()/slots());
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
@@ -177,10 +193,15 @@ public class TransferService extends Service {
                 update(id,title,"Adding song information",-1,true);
                 if(extras.optBoolean("lyrics",true)||extras.optBoolean("lrc",true)||extras.optBoolean("txt",false)){
                     update(id,title,"Finding lyrics",-1,true);
-                    try{lyrics=Lyrics.lookup(this,operation,outputs[0],track);}catch(Exception ex){operation.check();}
-                    if(lyrics==null)warning+="Lyrics unavailable. ";
+                    try{lyrics=Lyrics.lookup(this,operation,outputs[0],track,extras.optBoolean("lrc",true));}catch(Exception ex){operation.check();report.put("lyricsError",ex.getMessage()==null?"Lookup failed":ex.getMessage());}
+                    if(lyrics==null){warning+="Lyrics unavailable. ";report.put("lyrics","unavailable");}
                     else {
-                        if(extras.optBoolean("lyrics",true)&&!lyrics.optString("plain").isEmpty())track.put("lyrics",lyrics.optString("plain"));
+                        report.put("lyricsSource",lyrics.optString("source"));
+                        report.put("lyrics","found");
+                        if(extras.optBoolean("lyrics",true)&&!lyrics.optString("plain").isEmpty()){
+                            track.put("lyrics",lyrics.optString("plain"));
+                            if(!lyrics.optString("synced").isEmpty())track.put("syncedLyrics",lyrics.optString("synced"));
+                        }
                         if(extras.optBoolean("lrc",true)&&lyrics.optString("synced").isEmpty())warning+="Synced lyrics unavailable. ";
                         if(extras.optBoolean("txt",false)&&lyrics.optString("plain").isEmpty())warning+="Plain lyrics unavailable. ";
                     }
@@ -193,7 +214,15 @@ public class TransferService extends Service {
                 file=tagged.file;
                 if(tagged.fallback)warning+="Song metadata could not be embedded. ";
                 else if(extras.optBoolean("cover",true)&&tagged.coverMissing)warning+=cover==null?"Spotify cover artwork unavailable. ":"Cover was retrieved but embedding failed. ";
-                if(track.has("lyrics")&&!file.getName().startsWith("tagged."))warning+="Lyrics were not embedded. ";
+                if(track.has("lyrics")){
+                    try{
+                        JSONObject verified=Engine.localLyricsInfo(this,operation,file);
+                        boolean ok=track.optString("lyrics").equals(verified.optString("plain"));
+                        report.put("embeddedLyrics",ok?"verified":"failed");
+                        if(!ok)warning+="Lyrics not embedded; separate lyrics file may be available. ";
+                    }catch(Exception ex){operation.check();report.put("embeddedLyrics","unverified");warning+="Could not verify embedded lyrics. ";}
+                }else report.put("embeddedLyrics",extras.optBoolean("lyrics",true)?"unavailable":"skipped");
+                report.put("cover",extras.optBoolean("cover",true)?(cover!=null&&!tagged.coverMissing&&!tagged.fallback?"embedded":"unavailable"):"skipped");
                 if(extras.optBoolean("jpg",false)&&savedCover==null)warning+="Separate artwork unavailable. ";
             }
             String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
@@ -226,17 +255,30 @@ public class TransferService extends Service {
                 try(android.database.Cursor cursor=getContentResolver().query(pending,new String[]{MediaStore.Downloads.DISPLAY_NAME},null,null,null)){
                     if(cursor!=null&&cursor.moveToFirst()){String name=cursor.getString(0);int dot=name.lastIndexOf('.');if(dot>0)actualName=name.substring(0,dot);}
                 }catch(Exception ignored){}
-                pending=null; Transfers.state(this,id,"done",warning.trim());
+                pending=null;
                 stem=actualName;
             }
-            // Audio is committed first; optional assets can fail without deleting it.
+            // Audio is already safely committed. Independently save each optional file.
             if(music&&extras!=null){
-                try{
-                    if(lyrics!=null&&extras.optBoolean("lrc",true)&&!lyrics.optString("synced").isEmpty())saveAsset(stem+".lrc","text/plain",lyrics.optString("synced").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    if(lyrics!=null&&extras.optBoolean("txt",false)&&!lyrics.optString("plain").isEmpty())saveAsset(stem+".txt","text/plain",lyrics.optString("plain").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                    if(savedCover!=null&&extras.optBoolean("jpg",false))saveAsset(stem+".jpg","image/jpeg",java.nio.file.Files.readAllBytes(savedCover.toPath()));
-                }catch(Exception ex){Transfers.state(this,id,"done",(warning+"Optional file could not be saved.").trim());}
+                if(lyrics!=null){
+                    if(extras.optBoolean("lrc",true)&&!lyrics.optString("synced").isEmpty()){
+                        try{saveAsset(stem+".lrc","text/plain",lyrics.optString("synced").getBytes(java.nio.charset.StandardCharsets.UTF_8));report.put("lrc","saved");}
+                        catch(Exception ex){report.put("lrc","failed");warning+="Synced lyrics file could not be saved. ";}
+                    }else report.put("lrc",extras.optBoolean("lrc",true)?"unavailable":"skipped");
+                    // Plain sidecar is a compatibility fallback if synced lyrics are unavailable.
+                    if((extras.optBoolean("txt",false)||extras.optBoolean("lrc",true)&&lyrics.optString("synced").isEmpty()||"failed".equals(report.optString("embeddedLyrics")))&&!lyrics.optString("plain").isEmpty()){
+                        try{saveAsset(stem+".txt","text/plain",lyrics.optString("plain").getBytes(java.nio.charset.StandardCharsets.UTF_8));report.put("txt","saved");}
+                        catch(Exception ex){report.put("txt","failed");warning+="Plain lyrics file could not be saved. ";}
+                    }else report.put("txt","skipped");
+                }else{report.put("lrc",extras.optBoolean("lrc",true)?"unavailable":"skipped");report.put("txt",extras.optBoolean("txt",false)?"unavailable":"skipped");}
+                if(savedCover!=null&&extras.optBoolean("jpg",false)){
+                    try{saveAsset(stem+".jpg","image/jpeg",java.nio.file.Files.readAllBytes(savedCover.toPath()));report.put("jpg","saved");}
+                    catch(Exception ex){report.put("jpg","failed");warning+="Separate artwork could not be saved. ";}
+                }
             }
+            Transfers.assets(this,id,report);
+            Transfers.state(this,id,"done",warning.trim());
+            completion(id,title,audio);
         } catch(Exception e) {
             if(FragmentPolicy.backOff(e.getMessage()))conservativeUntil=SystemClock.elapsedRealtime()+120_000L;
             synchronized(this) {
