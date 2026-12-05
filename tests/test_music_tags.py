@@ -18,16 +18,20 @@ class MusicTagsTest(unittest.TestCase):
                     src,dst=d/f"input.{ext}",d/f"output.{ext}"
                     subprocess.run(["ffmpeg","-v","error","-f","lavfi","-i","sine=frequency=440:duration=1","-c:a",codec,str(src)],check=True)
                     before=hashlib.sha256(src.read_bytes()).digest()
-                    subprocess.run([sys.executable,str(SCRIPT),str(WHEEL),str(src),str(dst),str(image),json.dumps(dict(title="Synthetic",artist="Test",lyrics="Original test line"))],check=True)
+                    subprocess.run([sys.executable,str(SCRIPT),str(WHEEL),str(src),str(dst),str(image),json.dumps(dict(title="Synthetic",artist="Test",lyrics="Original test line",syncedLyrics="[00:00.20]Original test line"))],check=True)
                     tagged=File(dst)
                     if isinstance(tagged,MP4):
                         self.assertEqual(tagged["\u00a9lyr"],["Original test line"])
+                        self.assertIn(b"[00:00.20]",tagged["----:com.apple.iTunes:SYNCEDLYRICS"][0])
                         self.assertEqual(bytes(tagged["covr"][0]),image.read_bytes())
                     elif isinstance(tagged.tags,ID3):
                         self.assertEqual(tagged.tags.getall("USLT")[0].text,"Original test line")
+                        self.assertEqual(tagged.tags.version,(2,3,0))
+                        self.assertEqual(tagged.tags.getall("SYLT")[0].text,[("Original test line",200)])
                         self.assertEqual(tagged.tags.getall("APIC")[0].data,image.read_bytes())
                     else:
                         self.assertEqual(tagged["lyrics"],["Original test line"])
+                        self.assertEqual(tagged["syncedlyrics"],["[00:00.20]Original test line"])
                         if isinstance(tagged,FLAC):self.assertEqual(tagged.pictures[0].data,image.read_bytes())
                         else:self.assertTrue(tagged["metadata_block_picture"])
                     self.assertEqual(hashlib.sha256(src.read_bytes()).digest(),before)

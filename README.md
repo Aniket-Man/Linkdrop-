@@ -83,3 +83,6 @@ The link field remains available while independent transfer jobs run. Queue reco
 Artwork cache is shared between the native WebView image request and download job, bounded to about 30 MB with 24-hour freshness. New multi-format tag tests are prepared for the next explicitly authorized build. No APK is built in the code preparation step.
 
 Transient network failures can be retried twice with short increasing delays; explicit access/verification/rate-limit failures are not retried at the job level. Download progress is reported per job and unknown processing duration uses an indeterminate animation.
+
+### Next UI and lyrics improvements
+Custom LinkDrop quality sheet replaces the native Android select; all 15 choices remain, with explicit format and bitrate, separate FLAC conversion and honest source-quality explanation. Tap the download title/artwork to inspect progress and saved extras. Completion notifications are sent per finished item when Android permits them. Lyrics retrieval checks file tags first, then a matched LRCLIB record or search fallback, and reads embedded lyrics back for verification. MP3 uses ID3v2.3 USLT/SYLT; MP4 and Vorbis formats use their native fields plus synced tags. Sidecar availability and embedding results are reported separately. Actual music-player compatibility requires device testing.
