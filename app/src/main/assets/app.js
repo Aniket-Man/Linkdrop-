@@ -80,7 +80,7 @@ function refreshJobs(){let str;try{str=Mobile.jobs();}catch{return;}if(str===job
 }
 function enqueued(){ $('link').value='';reset();page('capture');notice('Download added. Paste another link anytime.');$('download').disabled=false;}
 function help(open){$('overlay').hidden=!open;if(open){$('close').focus();}else{$('help').focus();}}
-function goBack(){if(!$('overlay').hidden){help(false);return true;}if(tab==='library'){page('capture');return true;}if(view!=='home'){reset();return true;}return false;}
+function goBack(){if(!$('updateOverlay').hidden){$('updateOverlay').hidden=true;return true;}if(!$('overlay').hidden){help(false);return true;}if(tab==='library'){page('capture');return true;}if(view!=='home'){reset();return true;}return false;}
 $('navLink').onclick=()=>page('capture');$('navLib').onclick=$('all').onclick=()=>page('library');
 $('help').onclick=()=>help(true);$('close').onclick=$('gotit').onclick=()=>help(false);$('overlay').onclick=e=>{if(e.target===$('overlay'))help(false);};
 document.addEventListener('keydown',e=>{if($('overlay').hidden)return;if(e.key==='Escape')help(false);if(e.key==='Tab'){if(e.shiftKey&&document.activeElement===$('close')){e.preventDefault();$('gotit').focus();}else if(!e.shiftKey&&document.activeElement===$('gotit')){e.preventDefault();$('close').focus();}}});
@@ -89,4 +89,15 @@ for(const m of ['video','audio'])$(m+'Mode').onclick=()=>{mode=m;renderFormats()
 $('download').onclick=()=>{if(!data)return;$('download').disabled=true;Mobile.download(mode,selection[mode],musicQuality,JSON.stringify(musicExtras));setTimeout(()=>{$('download').disabled=false;},1500);};
 $('parallel').value=String(Mobile.parallel());$('parallel').onchange=()=>Mobile.parallel(Number($('parallel').value));
 $('link').addEventListener('paste',()=>{clearTimeout(pasteTimer);pasteTimer=setTimeout(()=>{if(/(?:youtu\.be|youtube\.com|open\.spotify\.com)/i.test($('link').value))analyze();},100);});
+let availableUpdate=null;
+function openUpdates(){help(false);$('updateOverlay').hidden=false;const s=JSON.parse(Mobile.updateSettings());$('installedVersion').textContent=s.version||'';$('autoUpdates').checked=!!s.auto;$('updateNotify').checked=!!s.notify;$('updateWifi').checked=!!s.wifi;$('updateChannel').value=s.channel||'stable';}
+function saveUpdateSettings(){Mobile.setUpdateSettings(JSON.stringify({auto:$('autoUpdates').checked,notify:$('updateNotify').checked,wifi:$('updateWifi').checked,channel:$('updateChannel').value}));availableUpdate=null;$('updateOffer').hidden=true;updateStatus('Settings saved.');}
+for(const id of ['autoUpdates','updateNotify','updateWifi','updateChannel'])$(id).onchange=saveUpdateSettings;
+function updateStatus(msg){$('updateMessage').textContent=msg;$('getUpdate').disabled=false;}
+function noUpdate(){availableUpdate=null;$('updateOffer').hidden=true;updateStatus('You have the latest compatible version.');}
+function showUpdate(info){availableUpdate=info;$('updateOffer').hidden=false;$('newVersion').textContent='Version '+info.versionName+(info.beta?' · Beta':'');$('releaseNotes').textContent=info.notes||'';$('getUpdate').hidden=false;$('installUpdate').hidden=true;$('updateTrack').hidden=true;updateStatus('A new update is available.');if($('updateOverlay').hidden)notice('Linkdrop update available. Open Help → App updates.');}
+function updateProgress(bytes,total){$('updateTrack').hidden=false;$('updateTrack').firstChild.style.width=(100*bytes/total)+'%';$('updateMessage').textContent='Downloading update · '+Math.floor(100*bytes/total)+'%';$('getUpdate').disabled=true;}
+function updateReady(){updateStatus('Verified update ready.');$('getUpdate').hidden=true;$('installUpdate').hidden=false;}
+$('openUpdateSettings').onclick=openUpdates;$('closeUpdate').onclick=()=>$('updateOverlay').hidden=true;
+$('checkUpdate').onclick=()=>Mobile.checkUpdate();$('getUpdate').onclick=()=>{$('getUpdate').disabled=true;Mobile.downloadUpdate();};$('installUpdate').onclick=()=>Mobile.installUpdate();
 refreshJobs();Mobile.ready();setInterval(()=>{if(!document.hidden)refreshJobs();},350);
