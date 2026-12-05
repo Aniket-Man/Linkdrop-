@@ -111,11 +111,7 @@ jobs:
           HAS_SIGNING_KEY: ${{ secrets.LINKDROP_KEYSTORE_BASE64 != '' }}
         run: |
           set -euo pipefail
-          notes='Dedicated Updates tab and top-right shortcut
-Automatic new-version popup and Android notification
-Persistent update indicator after dismissal
-Live APK download progress, resume and signature verification
-Custom release channel selection and update preferences'
+          notes=$(printf '%s\n' '- Dedicated Updates tab and top-right shortcut' '- Automatic new-version popup and Android notification' '- Persistent update indicator after dismissal' '- Live APK download progress, resume and signature verification' '- Custom release channel selection and update preferences')
           if [[ "$HAS_SIGNING_KEY" != 'true' ]]; then
             notes="$notes This APK uses a new local testing signing key; it cannot update a differently signed installation in place."
           fi
