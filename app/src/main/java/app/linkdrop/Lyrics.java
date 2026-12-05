@@ -95,6 +95,11 @@ final class Lyrics {
             }catch(Exception e){task.check();if(local!=null)return local;if(best==null)throw e;}
             if(best!=null)synchronized(cache){cache.put(key,best);}
         }
-        return best==null?local:best;
+        if(local!=null){
+            if(best!=null&&local.optString("synced").isEmpty()&&!best.optString("synced").isEmpty()&&norm(local.optString("plain")).equals(norm(best.optString("plain"))))
+                return result(local.optString("plain"),best.optString("synced"),"Audio file + LRCLIB");
+            return local;
+        }
+        return best;
     }
 }

@@ -31,7 +31,7 @@ def main():
     elif isinstance(audio.tags,ID3):
         for field,frame in (("title",TIT2),("artist",TPE1),("album",TALB)):
             if field in fields: audio.tags.setall(frame.__name__,[frame(encoding=3,text=[fields[field]])])
-        if "lyrics" in fields: audio.tags.setall("USLT",[USLT(encoding=1,lang="eng",desc="",text=fields["lyrics"])])
+        if "lyrics" in fields: audio.tags.setall("USLT",[USLT(encoding=1,lang="und",desc="",text=fields["lyrics"])])
         if synced:
             timed=[]
             for line in synced.splitlines():
@@ -39,7 +39,7 @@ def main():
                 text=re.sub(pattern,"",line).strip()
                 for m in re.finditer(pattern,line):
                     timed.append((text,int(int(m.group(1))*60000+float(m.group(2).replace(":", "."))*1000)))
-            if timed: audio.tags.setall("SYLT",[SYLT(encoding=1,lang="eng",format=2,type=1,desc="",text=sorted(timed,key=lambda v:v[1]))])
+            if timed: audio.tags.setall("SYLT",[SYLT(encoding=1,lang="und",format=2,type=1,desc="",text=sorted(timed,key=lambda v:v[1]))])
         if image: audio.tags.setall("APIC",[APIC(encoding=3,mime="image/jpeg",type=3,desc="Cover",data=image)])
     elif isinstance(audio,(FLAC,OggOpus,OggVorbis)):
         for field in ("title","artist","album","lyrics"):

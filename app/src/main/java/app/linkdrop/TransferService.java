@@ -48,7 +48,7 @@ public class TransferService extends Service {
         Intent open=new Intent(this,MainActivity.class).setAction("app.linkdrop.DOWNLOADS").putExtra("jobId",id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Notification n=new Notification.Builder(this,COMPLETE).setSmallIcon(R.drawable.notify).setContentTitle("Download complete")
             .setContentText(title).setStyle(new Notification.BigTextStyle().bigText(title+" · "+(audio?"Audio":"Video")+" saved to Downloads/Linkdrop"))
-            .setAutoCancel(true).setContentIntent(pending(open,id.hashCode(),false)).setGroup("linkdrop.completed").setColor(0xff31584c).build();
+            .setAutoCancel(true).setContentIntent(pending(open,id.hashCode(),false)).setColor(0xff31584c).build();
         getSystemService(NotificationManager.class).notify(id,52,n);
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
@@ -266,7 +266,7 @@ public class TransferService extends Service {
                         catch(Exception ex){report.put("lrc","failed");warning+="Synced lyrics file could not be saved. ";}
                     }else report.put("lrc",extras.optBoolean("lrc",true)?"unavailable":"skipped");
                     // Plain sidecar is a compatibility fallback if synced lyrics are unavailable.
-                    if((extras.optBoolean("txt",false)||extras.optBoolean("lrc",true)&&lyrics.optString("synced").isEmpty()||"failed".equals(report.optString("embeddedLyrics")))&&!lyrics.optString("plain").isEmpty()){
+                    if((extras.optBoolean("txt",false)||extras.optBoolean("lrc",true)&&lyrics.optString("synced").isEmpty()||("failed".equals(report.optString("embeddedLyrics"))||"unverified".equals(report.optString("embeddedLyrics"))))&&!lyrics.optString("plain").isEmpty()){
                         try{saveAsset(stem+".txt","text/plain",lyrics.optString("plain").getBytes(java.nio.charset.StandardCharsets.UTF_8));report.put("txt","saved");}
                         catch(Exception ex){report.put("txt","failed");warning+="Plain lyrics file could not be saved. ";}
                     }else report.put("txt","skipped");
@@ -278,7 +278,7 @@ public class TransferService extends Service {
             }
             Transfers.assets(this,id,report);
             Transfers.state(this,id,"done",warning.trim());
-            completion(id,title,audio);
+            try{completion(id,title,audio);}catch(RuntimeException ignored){/* Notification failure cannot invalidate a saved download. */}
         } catch(Exception e) {
             if(FragmentPolicy.backOff(e.getMessage()))conservativeUntil=SystemClock.elapsedRealtime()+120_000L;
             synchronized(this) {
