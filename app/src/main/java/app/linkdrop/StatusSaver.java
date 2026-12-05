@@ -4,6 +4,14 @@ import android.app.Activity;
 import android.content.*;
 import android.database.Cursor;
 import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.media.MediaMetadataRetriever;
+import android.util.LruCache;
+import android.util.Log;
+import android.app.Dialog;
+import android.widget.*;
+import android.view.*;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Environment;
 import android.provider.DocumentsContract;
@@ -20,6 +28,8 @@ final class StatusSaver {
     private final Activity activity;
     private final SharedPreferences prefs;
     private final Map<String,Item> items=new LinkedHashMap<>();
+    private final LruCache<String,byte[]> thumbnails=new LruCache<String,byte[]>(12*1024*1024){@Override protected int sizeOf(String key,byte[] value){return value.length;}};
+    private final Object decodeLock=new Object();
     private static final class Item {
         final String id,name,mime;final Uri uri;final long size,modified;
         Item(String id,String name,String mime,Uri uri,long size,long modified){this.id=id;this.name=name;this.mime=mime;this.uri=uri;this.size=size;this.modified=modified;}
@@ -45,7 +55,7 @@ final class StatusSaver {
         if(!"com.android.externalstorage.documents".equals(uri.getAuthority())||!DocumentsContract.isTreeUri(uri)||!permitted(DocumentsContract.getTreeDocumentId(uri)))return false;
         try{
             Uri old=tree();activity.getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            prefs.edit().putString("tree",uri.toString()).apply();
+            prefs.edit().putString("tree",uri.toString()).apply();thumbnails.evictAll();
             if(old!=null&&!old.equals(uri))try{activity.getContentResolver().releasePersistableUriPermission(old,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}
             return true;
         }catch(Exception e){return false;}
@@ -73,10 +83,62 @@ final class StatusSaver {
     }
     private Item item(String id)throws IOException{synchronized(items){Item i=items.get(id);if(i==null)throw new IOException("Status is no longer available. Refresh.");return i;}}
     private boolean saved(Item i){String raw=prefs.getString("saved."+i.id,"");if(raw.isEmpty())return false;try(Cursor c=activity.getContentResolver().query(Uri.parse(raw),new String[]{MediaStore.Downloads._ID},null,null,null)){return c!=null&&c.moveToFirst();}catch(Exception e){return false;}}
-    WebResourceResponse thumbnail(String id){
-        try{Item i=item(id);if(tree()==null)return null;Bitmap bitmap=activity.getContentResolver().loadThumbnail(i.uri,new Size(320,320),null);ByteArrayOutputStream out=new ByteArrayOutputStream();bitmap.compress(Bitmap.CompressFormat.JPEG,82,out);bitmap.recycle();return new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(out.toByteArray()));}catch(Exception e){return null;}
+    private Bitmap decodePhoto(Uri uri,int max)throws IOException{
+        return ImageDecoder.decodeBitmap(ImageDecoder.createSource(activity.getContentResolver(),uri),(decoder,info,source)->{
+            Size s=info.getSize();double scale=Math.min(1.0,(double)max/Math.max(s.getWidth(),s.getHeight()));
+            decoder.setTargetSize(Math.max(1,(int)Math.round(s.getWidth()*scale)),Math.max(1,(int)Math.round(s.getHeight()*scale)));
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+        });
     }
-    void preview(String id)throws Exception{Item i=item(id);if(tree()==null)throw new SecurityException("Folder access expired.");activity.startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(i.uri,i.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));}
+    private Bitmap videoFrame(Uri uri)throws Exception{
+        try(MediaMetadataRetriever retriever=new MediaMetadataRetriever()){
+            retriever.setDataSource(activity,uri);
+            Bitmap bitmap=retriever.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,320,320);
+            if(bitmap==null)bitmap=retriever.getScaledFrameAtTime(-1,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,320,320);
+            if(bitmap==null)bitmap=retriever.getScaledFrameAtTime(500000,MediaMetadataRetriever.OPTION_CLOSEST,320,320);
+            return bitmap;
+        }
+    }
+    private WebResourceResponse thumbnailResponse(byte[] bytes){
+        WebResourceResponse response=new WebResourceResponse("image/jpeg",null,new ByteArrayInputStream(bytes));
+        response.setResponseHeaders(Collections.singletonMap("Cache-Control","no-store"));return response;
+    }
+    WebResourceResponse thumbnail(String id){
+        try{
+            Item i=item(id);if(tree()==null)return null;byte[] cached=thumbnails.get(id);if(cached!=null)return thumbnailResponse(cached);
+            synchronized(decodeLock){
+                cached=thumbnails.get(id);if(cached!=null)return thumbnailResponse(cached);
+                Bitmap bitmap=null;
+                try{
+                    try{bitmap=activity.getContentResolver().loadThumbnail(i.uri,new Size(320,320),null);}catch(Exception ignored){}
+                    if(bitmap==null)bitmap=i.mime.startsWith("video/")?videoFrame(i.uri):decodePhoto(i.uri,320);
+                    if(bitmap==null)return null;
+                    ByteArrayOutputStream out=new ByteArrayOutputStream();if(!bitmap.compress(Bitmap.CompressFormat.JPEG,82,out))return null;
+                    byte[] bytes=out.toByteArray();thumbnails.put(id,bytes);return thumbnailResponse(bytes);
+                }finally{if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();}
+            }
+        }catch(Exception e){Log.w("LinkDropStatus","Thumbnail unavailable: "+e.getClass().getSimpleName());return null;}
+    }
+    void preview(String id)throws Exception{
+        Item i=item(id);if(tree()==null)throw new SecurityException("Folder access expired.");
+        Dialog dialog=new Dialog(activity,android.R.style.Theme_Material_NoActionBar);
+        LinearLayout root=new LinearLayout(activity);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(Color.BLACK);
+        Button close=new Button(activity);close.setText("Close preview");close.setOnClickListener(v->dialog.dismiss());root.addView(close);
+        TextView feedback=new TextView(activity);feedback.setTextColor(Color.WHITE);feedback.setPadding(24,16,24,16);feedback.setText("Loading preview…");root.addView(feedback);
+        if(i.mime.startsWith("video/")){
+            FrameLayout frame=new FrameLayout(activity);root.addView(frame,new LinearLayout.LayoutParams(-1,0,1));
+            VideoView video=new VideoView(activity);FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-1,-1,Gravity.CENTER);frame.addView(video,params);
+            MediaController controls=new MediaController(activity);controls.setAnchorView(video);video.setMediaController(controls);
+            video.setOnPreparedListener(p->{feedback.setVisibility(View.GONE);video.start();});
+            video.setOnErrorListener((p,what,extra)->{feedback.setVisibility(View.VISIBLE);feedback.setText("Video cannot be played on this device. Try saving it first.");return true;});
+            dialog.setOnDismissListener(d->{controls.hide();video.stopPlayback();});
+            dialog.setContentView(root);dialog.show();video.setVideoURI(i.uri);
+        }else{
+            ImageView image=new ImageView(activity);image.setScaleType(ImageView.ScaleType.FIT_CENTER);root.addView(image,new LinearLayout.LayoutParams(-1,0,1));
+            dialog.setContentView(root);dialog.show();
+            new Thread(()->{try{Bitmap bitmap=decodePhoto(i.uri,1600);activity.runOnUiThread(()->{if(dialog.isShowing()){image.setImageBitmap(bitmap);feedback.setVisibility(View.GONE);}else bitmap.recycle();});}catch(Exception e){activity.runOnUiThread(()->{if(dialog.isShowing())feedback.setText("Photo preview unavailable. Try refreshing.");});}},"status-photo-preview").start();
+        }
+    }
     synchronized String save(String id)throws Exception{
         Item i=item(id);if(tree()==null)throw new SecurityException("Folder access expired.");if(saved(i))return "Already saved";
         String name=i.name.replaceAll("[\\p{Cntrl}\\\\/:*?\"<>|]","_");if(name.isEmpty()||name.startsWith("."))name="status-"+id.substring(0,10)+(i.mime.startsWith("video/")?".mp4":".jpg");

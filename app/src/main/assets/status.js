@@ -20,7 +20,7 @@ function renderStatuses(){
   const unsaved=visible.filter(m=>!m.saved);$('statusSaveAll').hidden=!unsaved.length;$('statusSaveAll').disabled=statusSaving;$('statusSaveAll').firstChild.textContent='Save all '+unsaved.length+' items';
   for(const b of $('statusFilters').querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.statusFilter===statusFilter));
   for(const m of visible){
-    const card=el('article','status-card'),preview=el('button','status-preview'),img=el('img');img.src=m.thumbnail;img.alt=m.type==='photo'?'Photo status':'Video status';img.loading='lazy';img.onerror=()=>{img.hidden=true;preview.classList.add('missing-thumb');};preview.append(img);if(m.type==='video')preview.append(el('span','status-play','▶'));preview.onclick=()=>Mobile.statusPreview(m.id);
+    const card=el('article','status-card'),preview=el('button','status-preview'),img=el('img');img.alt=m.type==='photo'?'Photo status':'Video status';img.loading='lazy';img.onerror=()=>{img.hidden=true;preview.classList.add('missing-thumb');const hint=el('span','status-thumb-hint','Preview unavailable · tap to open');preview.append(hint);};if(m.thumbnail)img.src=m.thumbnail;else img.hidden=true;preview.append(img);if(m.type==='video')preview.append(el('span','status-play','▶'));preview.onclick=()=>Mobile.statusPreview(m.id);
     const details=el('div','status-card-details'),label=el('span');label.append(el('strong','',m.type==='photo'?'Photo':'Video'),el('small','',size(m.bytes)||'Original quality'));const save=el('button','smallbtn',m.saved?'Saved':'Save');save.disabled=!!m.saved;save.onclick=()=>statusSave([m.id]);details.append(label,save);card.append(preview,details);$('statusGrid').append(card);
   }
 }

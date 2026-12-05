@@ -12,11 +12,11 @@ import java.util.*;
 final class Social {
     interface Progress{void update(long bytes,long total);}
     private static final long TTL=120000;
-    private static final class Entry{
+    static final class Entry{
         final String url,ext,thumb,key;final int index;final long bytes;final String kind;
         Entry(String url,String ext,String thumb,String key,int index,long bytes,String kind){this.url=url;this.ext=ext;this.thumb=thumb;this.key=key;this.index=index;this.bytes=bytes;this.kind=kind;}
     }
-    private static final class Post{
+    static final class Post{
         final ArrayList<Entry> entries=new ArrayList<>();String caption="",author="";long at;
     }
     private static final LinkedHashMap<String,Post> cache=new LinkedHashMap<>(16,.75f,true);
@@ -41,7 +41,7 @@ final class Social {
     static Post parse(String raw)throws Exception{
         JSONArray arr=new JSONArray(raw);Post p=new Post();Set<String> seen=new HashSet<>();
         for(int n=0;n<arr.length()&&p.entries.size()<50;n++){
-            JSONArray row=arr.optJSONArray(n);if(row==null||row.length()<3||row.optInt(0)!=2)continue;
+            JSONArray row=arr.optJSONArray(n);if(row==null||row.length()<3||row.optInt(0)!=3)continue;
             String url=row.optString(1);if(!SocialUrl.cdn(url))continue;JSONObject m=row.optJSONObject(2);if(m==null)continue;
             String ext=ext(url,m);if(ext.isEmpty())continue;String kind=ext.equals("gif")?"animated":Arrays.asList("mp4","webm").contains(ext)?"video":"photo";
             if(m.optString("type").equals("animated_gif"))kind="animated";
@@ -95,7 +95,7 @@ JSONArray list=new JSONArray();String platform=SocialUrl.platform(url);String ti
     private static HttpURLConnection connect(String url)throws Exception{
         for(int i=0;i<=3;i++){
             if(!SocialUrl.cdn(url))throw new IOException("Unexpected media host. (LD-SOCIAL)");
-            HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setRequestProperty("User-Agent","Mozilla/5.0");int status=c.getResponseCode();
+            HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setInstanceFollowRedirects(false);c.setConnectTimeout(15000);c.setReadTimeout(20000);c.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36");c.setRequestProperty("Accept","image/*,video/*,application/octet-stream;q=0.9,*/*;q=0.5");String host=URI.create(url).getHost().toLowerCase(Locale.ROOT);c.setRequestProperty("Referer",host.endsWith(".cdninstagram.com")||host.endsWith(".fbcdn.net")?"https://www.instagram.com/":"https://x.com/");int status=c.getResponseCode();
             if(status==301||status==302||status==303||status==307||status==308){String location=c.getHeaderField("Location");c.disconnect();if(location==null)throw new IOException("Invalid media redirect.");url=URI.create(url).resolve(location).toString();continue;}
             if(status==200)return c;c.disconnect();throw new IOException(safeError("HTTP "+status));
         }throw new IOException("Too many redirects.");
@@ -107,7 +107,15 @@ JSONArray list=new JSONArray();String platform=SocialUrl.platform(url);String ti
     static File download(Context ctx,Engine.Task task,String post,JSONObject option,File dir,Progress progress)throws Exception{
         Post p=get(ctx,task,post,false);Entry found=null;for(Entry e:p.entries)if(e.key.equals(option.optString("selector"))){found=e;break;}
         if(found==null)throw new IOException("The selected media changed. Look up the post again.");Entry e=found;
-        File dest=new File(dir,"media."+e.ext);task.check();HttpURLConnection c=connect(e.url);long expected=c.getContentLengthLong(),bytes=0;
+        File dest=new File(dir,"media."+e.ext);task.check();HttpURLConnection c;
+        try{c=connect(e.url);}catch(IOException first){
+            String message=first.getMessage();if(message==null||!message.contains("LD-HTTP"))throw first;
+            task.check();Post refreshed=get(ctx,task,post,true);Entry fresh=null;
+            for(Entry candidate:refreshed.entries)if(candidate.key.equals(e.key)){fresh=candidate;break;}
+            if(fresh==null)throw first;
+            c=connect(fresh.url);
+        }
+        long expected=c.getContentLengthLong(),bytes=0;
         try{String mime=c.getContentType();if(mime==null||(!mime.startsWith("image/")&&!mime.startsWith("video/")&&!mime.startsWith("application/octet-stream")))throw new IOException("Unexpected response instead of media.");
             try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(dest)){byte[] b=new byte[65536];int n;while((n=in.read(b))!=-1){task.check();bytes+=n;if(bytes>2L*1024*1024*1024)throw new IOException("Media exceeds the supported size.");out.write(b,0,n);progress.update(bytes,expected);}}
             task.check();if(bytes==0||(expected>0&&bytes!=expected))throw new IOException("Incomplete media download.");

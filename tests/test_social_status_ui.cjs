@@ -15,13 +15,15 @@ const server=http.createServer((req,res)=>{
     const errors=[];page.on('pageerror',e=>errors.push(e.message));
     await page.addInitScript(()=>{
       window.guideSeen=false;window.allowed=false;window.saved=[];window.socialCalls=[];
-      window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:[]}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.4.0-dev',channel:'stable'}),statusGuideSeen:()=>guideSeen,statusHasAccess:()=>allowed,statusFinishGuide:()=>{guideSeen=true},statusPick:()=>{allowed=true;statusResults([{id:'a',type:'photo',bytes:20000,saved:false},{id:'b',type:'video',bytes:50000,saved:false}])},statusScan:()=>statusResults([{id:'a',type:'photo',bytes:20000,saved:false},{id:'b',type:'video',bytes:50000,saved:false}]),statusSave:raw=>{saved.push(...JSON.parse(raw));statusSaved(saved.length,0)},socialDownload:(...args)=>{socialCalls.push(args);socialQueued()}},{get:(o,k)=>o[k]||(()=>{})});
+      window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:[]}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.4.1',channel:'stable'}),statusGuideSeen:()=>guideSeen,statusHasAccess:()=>allowed,statusFinishGuide:()=>{guideSeen=true},statusPick:()=>{allowed=true;statusResults([{id:'a',type:'photo',bytes:20000,saved:false},{id:'b',type:'video',bytes:50000,saved:false}])},statusScan:()=>statusResults([{id:'a',type:'photo',bytes:20000,saved:false},{id:'b',type:'video',bytes:50000,saved:false}]),statusSave:raw=>{saved.push(...JSON.parse(raw));statusSaved(saved.length,0)},socialDownload:(...args)=>{socialCalls.push(args);socialQueued()}},{get:(o,k)=>o[k]||(()=>{})});
     });
     await page.goto('http://127.0.0.1:'+server.address().port);
     await page.locator('#openStatus').click();assert(await page.locator('#statusGuide').isVisible());
     assert.equal(await page.locator('#statusGuideArt img').count(),4);assert.equal(await page.locator('.status-connector').count(),3);
     await page.locator('#statusGetStarted').click();assert(await page.locator('#statusPermission').isVisible());
     await page.locator('#statusPick').click();assert(await page.locator('#statusGallery').isVisible());
+    await page.evaluate(()=>statusResults([{id:'a',type:'photo',bytes:20000,saved:false,thumbnail:'missing-photo.jpg'},{id:'b',type:'video',bytes:50000,saved:false,thumbnail:'missing-video.jpg'}]));
+    await page.locator('.status-thumb-hint').first().waitFor({state:'visible'});
     await page.getByRole('button',{name:'Photos',exact:true}).click();assert.equal(await page.locator('.status-card').count(),1);
     await page.locator('#statusSaveAll').click();assert.deepEqual(await page.evaluate(()=>saved),['a']);
     await page.locator('#statusBack').click();await page.locator('#openStatus').click();assert(await page.locator('#statusGallery').isVisible());
