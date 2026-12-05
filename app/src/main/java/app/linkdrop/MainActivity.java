@@ -22,7 +22,7 @@ public class MainActivity extends Activity {
     private String incoming,lookupUrl;
     private volatile JSONObject media;
     private Engine.Task lookup;
-    private final ExecutorService pool=Executors.newCachedThreadPool();
+    private final ExecutorService pool=Executors.newFixedThreadPool(3);
     private int generation;
     // UI-thread-only cache of display choices, never signed media URLs.
     private static final long CACHE_TTL_MS=120_000L;
@@ -144,21 +144,22 @@ public class MainActivity extends Activity {
         if(cancelId!=null) i.setAction("cancel").putExtra("id",cancelId);
         startForegroundService(i);
     }
-    private JSONObject musicOption(JSONObject option,String quality)throws JSONException {
+    private JSONObject musicOption(JSONObject option,String quality,JSONObject extras)throws JSONException {
         if(!AudioQuality.valid(quality))throw new IllegalArgumentException("Invalid audio quality");
         JSONObject result=new JSONObject(option.toString());
-        result.put("quality",quality);result.put("selector",AudioQuality.selector(quality));result.put("label",AudioQuality.label(quality));return result;
+        result.put("extras",extras);result.put("quality",quality);result.put("selector",AudioQuality.selector(quality));result.put("label",AudioQuality.label(quality));return result;
     }
-    private void enqueue(String group,int index,String quality) {
+    private void enqueue(String group,int index,String quality,String extrasJson) {
         try {
             if(media==null||!(group.equals("audio")||group.equals("video")))return;
             JSONObject option=media.getJSONArray(group).getJSONObject(index);
+            JSONObject extras=new JSONObject(extrasJson);
             if("batch".equals(option.optString("mode"))){
                 JSONArray all=media.getJSONArray("audio");
                 List<JSONObject> batch=new ArrayList<>();
-                for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))batch.add(musicOption(o,quality));}
+                for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))batch.add(musicOption(o,quality,extras));}
                 Transfers.addBatch(this,media,batch);
-            } else Transfers.add(this,media,"music".equals(option.optString("mode"))?musicOption(option,quality):option);
+            } else Transfers.add(this,media,"music".equals(option.optString("mode"))?musicOption(option,quality,extras):option);
             startTransfers(null);
             js("enqueued()");
             if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
@@ -181,7 +182,7 @@ public class MainActivity extends Activity {
         catch(Exception e){Transfers.state(this,id,"failed","The saved file was moved or removed. Download it again.");js("refreshJobs()");}
     }
     public class Bridge {
-        @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();});}
+        @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();if(Transfers.hasQueued())startTransfers(null);});}
         @JavascriptInterface public void tab(String tab){runOnUiThread(()->openedDownloads="library".equals(tab));}
         @JavascriptInterface public void inspect(String value){runOnUiThread(()->MainActivity.this.inspect(value));}
         @JavascriptInterface public void clear(){runOnUiThread(()->{generation++;if(lookup!=null)lookup.cancel();media=null;lookupUrl=null;});}
@@ -195,7 +196,9 @@ public class MainActivity extends Activity {
             }
             message("Copy a YouTube or Spotify link first.");
         });}
-        @JavascriptInterface public void download(String group,int index,String quality){runOnUiThread(()->enqueue(group,index,quality));}
+        @JavascriptInterface public void download(String group,int index,String quality,String extras){runOnUiThread(()->enqueue(group,index,quality,extras));}
+        @JavascriptInterface public int parallel(){return getSharedPreferences("settings",0).getInt("parallel",2);}
+        @JavascriptInterface public void parallel(int n){if(n==1||n==2||n==3||n==5)getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();}
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}
         @JavascriptInterface public void cancel(String id){runOnUiThread(()->startTransfers(id));}
         @JavascriptInterface public void retry(String id){runOnUiThread(()->{if(Transfers.retry(MainActivity.this,id))startTransfers(null);});}

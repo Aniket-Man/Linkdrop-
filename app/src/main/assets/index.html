@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self' https://i.ytimg.com https://i.scdn.co; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; img-src 'self' https://i.ytimg.com https://i.scdn.co https://image-cdn-ak.spotifycdn.com https://image-cdn-fa.spotifycdn.com; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Linkdrop</title><link rel="stylesheet" href="style.css"><script src="app.js" defer></script>
 </head>
 <body>
@@ -37,5 +37,5 @@
 </main>
 <nav aria-label="Main navigation"><div><button class="active" aria-current="page" id="navLink"><i data-icon="link"></i>Get link</button><button id="navLib"><i data-icon="tray"></i>Downloads<span id="busyCount" hidden></span></button></div></nav>
 <div id="toast" role="status" hidden></div>
-<div id="overlay" hidden><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="sheethead"><span class="tile" data-icon="drop"></span><button class="iconbtn" id="close" aria-label="Close help" data-icon="close"></button></div><h2 id="helpTitle">Share a link</h2><p>Open a video or Short, tap <b>Share</b>, then choose <b>Linkdrop</b>. Tap <b>More</b> if you don’t see it right away.</p><p>Pick Video or Audio, choose a quality, and tap Download. You’ll find the file in <b>Downloads / Linkdrop</b>.</p><button class="primary" id="gotit">Got it<i data-icon="check"></i></button></section></div>
+<div id="overlay" hidden><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="helpTitle"><div class="sheethead"><span class="tile" data-icon="drop"></span><button class="iconbtn" id="close" aria-label="Close help" data-icon="close"></button></div><h2 id="helpTitle">Share a link</h2><p>Open a video or Short, tap <b>Share</b>, then choose <b>Linkdrop</b>. Tap <b>More</b> if you don’t see it right away.</p><p>Pick Video or Audio, choose a quality, and tap Download. You’ll find the file in <b>Downloads / Linkdrop</b>.</p><label class="option">Concurrent downloads <select id="parallel"><option value="1">Battery saver · 1</option><option value="2">Balanced · 2</option><option value="3">High performance · 3</option><option value="5">Maximum · 5</option></select></label><button class="primary" id="gotit">Got it<i data-icon="check"></i></button></section></div>
 </body></html>

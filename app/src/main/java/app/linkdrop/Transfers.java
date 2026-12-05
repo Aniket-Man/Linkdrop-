@@ -10,8 +10,7 @@ import java.util.UUID;
 
 final class Transfers {
     private static JSONArray rows;
-    private static int progress=-1;
-    private static String phase="";
+    private static final java.util.Map<String,JSONObject> progress=new java.util.HashMap<>();
     static synchronized void init(Context ctx) {
         if (rows!=null) return;
         try {rows=new JSONArray(ctx.getSharedPreferences("downloads",0).getString("rows","[]"));}
@@ -30,8 +29,8 @@ final class Transfers {
                         if (!completed) ctx.getContentResolver().delete(uri,null,null);
                     } catch (RuntimeException ignored) { }
                 }
-                put(j,"state",completed?"done":"failed");
-                put(j,"message",completed?"":"Download interrupted. Tap retry to start again.");
+                put(j,"state",completed?"done":"queued");
+                put(j,"message",completed?"":"Queued after interruption; download will restart.");
                 if (!completed) j.remove("uri");
             }
         }
@@ -46,7 +45,7 @@ final class Transfers {
     }
     private static JSONObject newJob(JSONObject media,JSONObject option) throws JSONException {
         return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):media.getString("title"),
-            "option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis());
+            "option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):media.optString("thumbnail"));
     }
     static synchronized JSONObject add(Context ctx,JSONObject media,JSONObject option) throws JSONException {
         init(ctx);JSONObject job=newJob(media,option);rows.put(job);save(ctx);return job;
@@ -67,7 +66,7 @@ final class Transfers {
         for (int i=0;i<rows.length();i++) {
             JSONObject j=rows.optJSONObject(i);
             if (j.optString("state").equals("queued")) {
-                put(j,"state","active"); save(ctx); progress=-1; phase="Preparing"; return j;
+                put(j,"state","active"); save(ctx); progress(j.optString("id"),-1,"Preparing","","",""); return j;
             }
         }
         return null;
@@ -79,13 +78,19 @@ final class Transfers {
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
         JSONObject j=get(id); if (j==null) return;
-        put(j,"state",state); put(j,"message",message); save(ctx);
+        put(j,"state",state); put(j,"message",message); if(!"active".equals(state))progress.remove(id); save(ctx);
     }
     static synchronized void uri(Context ctx,String id,Uri uri) {
         JSONObject j=get(id); if (uri==null) j.remove("uri"); else put(j,"uri",uri.toString()); save(ctx);
     }
-    static synchronized void progress(int pct,String text) { progress=pct; phase=text; }
+    static synchronized boolean hasQueued(){for(int i=0;i<rows.length();i++)if("queued".equals(rows.optJSONObject(i).optString("state")))return true;return false;}
+    static synchronized void progress(String id,int pct,String text,String speed,String downloaded,String eta) {
+        if(get(id)==null||!"active".equals(get(id).optString("state")))return;
+        try{progress.put(id,Video.obj("percent",pct,"phase",text,"speed",speed,"downloaded",downloaded,"eta",eta));}catch(JSONException ignored){}
+    }
     static synchronized String snapshot() throws JSONException {
-        return Video.obj("jobs",rows,"percent",progress,"phase",phase).toString();
+        JSONArray copy=new JSONArray(rows.toString());
+        for(int i=0;i<copy.length();i++){JSONObject j=copy.getJSONObject(i);JSONObject live=progress.get(j.optString("id"));if(live!=null)j.put("progress",live);}
+        return Video.obj("jobs",copy).toString();
     }
 }
