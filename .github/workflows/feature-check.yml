@@ -16,8 +16,8 @@ jobs:
       - name: Unit and syntax checks
         run: |
           mkdir -p /tmp/linkdrop-tests
-          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles,Pipeline,TurboPolicy,ConnectionBudget,DirectFilePolicy}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest,PipelineTest,TurboPolicyTest,DirectFilePolicyTest}.java
-          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest PipelineTest TurboPolicyTest DirectFilePolicyTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
+          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles,Pipeline,TurboPolicy,ConnectionBudget,DirectFilePolicy,StreamBudget}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest,PipelineTest,TurboPolicyTest,DirectFilePolicyTest,StreamBudgetTest}.java
+          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest PipelineTest TurboPolicyTest DirectFilePolicyTest StreamBudgetTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
           python3 tests/test_lookup_worker.py
           python3 tests/test_no_cooldown.py
           python3 tests/test_parallel_fallback.py

@@ -266,7 +266,7 @@ public class TransferService extends Service {
         long total=v+a;
         if(total>(Long.MAX_VALUE-32*TurboPolicy.MIB)/2||folder.getUsableSpace()<2*total+32*TurboPolicy.MIB)
             throw new IOException("Not enough free storage for video, audio and merged output.");
-        int audioConnections=1,videoConnections=Math.min(granted-1,TurboPolicy.fileCap(v,true));
+        int audioConnections=1,videoConnections=StreamBudget.video(granted,v);
         int[] allocations={videoConnections,audioConnections};
         long[] bytes={0,0};String[] engines={"pending","pending"};
         Engine.Task[] tasks={parent.child(),parent.child()};
@@ -281,7 +281,9 @@ public class TransferService extends Service {
                     try{
                         files[i]=Engine.exactStream(this,tasks[i],new File(folder,i==0?"video-stream":"audio-stream"),raw,formats[i],allocations[i],(count,expected,engine)->{
                             synchronized(bytes){
-                                bytes[i]=Math.max(bytes[i],Math.min(count,expected));engines[i]=engine;
+                                boolean restart=count==0&&bytes[i]>0&&"yt-dlp".equals(engine)&&!engines[i].equals(engine);
+                                bytes[i]=restart?0:Math.max(bytes[i],Math.min(count,expected));engines[i]=engine;
+                                if(restart)stats.restartProgress();
                                 long sum=bytes[0]+bytes[1];
                                 stats.sample("combined streams",sum,total,0,-1,SystemClock.elapsedRealtime());
                                 update(id,title,"Video: "+engines[0]+" · Audio: "+engines[1],
@@ -375,7 +377,8 @@ public class TransferService extends Service {
                 ?Engine.ariaMediaFormat(fresh,o.optString("selector"),expectedExt):null;
             JSONObject[] pair=!social&&!music&&split&&!resuming?Engine.splitMediaFormats(fresh,o.optString("selector"),expectedExt):null;
             int target=Math.max(1,networkConnections(true)/activeCount());
-            int requested=pair!=null?Math.max(target,Math.min(networkConnections(false),1+TurboPolicy.fileCap(pair[0].optLong("media_size"),true))):exact==null?target:Math.max(target,TurboPolicy.fileCap(exact.optLong("media_size"),true));
+            int fair=StreamBudget.share(networkConnections(false),activeCount());
+            int requested=pair!=null?Math.min(fair,Math.max(target,1+TurboPolicy.fileCap(pair[0].optLong("media_size"),true))):exact==null?Math.min(fair,target):Math.min(fair,Math.max(target,TurboPolicy.fileCap(exact.optLong("media_size"),true)));
             int granted=social?1:reserveConnections(id,requested,operation);
             int fragments=Math.min(granted,target);
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
@@ -395,8 +398,16 @@ public class TransferService extends Service {
             boolean completed=social;
             File[] splitFiles=null;
             if(pair!=null&&granted>=2){
-                splitFiles=downloadSplit(operation,folder,fresh,pair,granted,id,title,stats);
-                completed=true;
+                try{
+                    splitFiles=downloadSplit(operation,folder,fresh,pair,granted,id,title,stats);
+                    completed=true;
+                }catch(Exception e){
+                    operation.check();
+                    if(!FragmentPolicy.refreshCached(e.getMessage()))throw e;
+                    Engine.forgetInfo(source);fresh=null;
+                    Engine.remove(new File(folder,"video-stream"));Engine.remove(new File(folder,"audio-stream"));
+                    stats.restartProgress();update(id,title,"Refreshing formats",-1,true);
+                }
             }
             if(!completed&&exact!=null&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
                 stats.sample("aria media",bytes,total,0,-1,SystemClock.elapsedRealtime());

@@ -325,6 +325,7 @@ final class Engine {
         if(connections>1&&TurboPolicy.fileCap(total,true)>1&&downloadAcceleratedMedia(ctx,task,folder,format,connections,progress)){
             Files.move(new File(folder,"data.part").toPath(),file.toPath());
         }else{
+            progress.update(0,total,"yt-dlp");
             File info=new File(folder,"lookup.json");
             try{
                 Files.write(info.toPath(),raw.getBytes(StandardCharsets.UTF_8));

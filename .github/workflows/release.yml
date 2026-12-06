@@ -43,8 +43,8 @@ jobs:
           sudo apt-get install -y aria2
           python3 tests/test_direct_acceleration.py
           mkdir -p /tmp/linkdrop-tests
-          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles,Pipeline,TurboPolicy,ConnectionBudget,DirectFilePolicy}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest,PipelineTest,TurboPolicyTest,DirectFilePolicyTest}.java
-          for test in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest PipelineTest TurboPolicyTest DirectFilePolicyTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$test; done
+          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles,Pipeline,TurboPolicy,ConnectionBudget,DirectFilePolicy,StreamBudget}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest,PipelineTest,TurboPolicyTest,DirectFilePolicyTest,StreamBudgetTest}.java
+          for test in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest PipelineTest TurboPolicyTest DirectFilePolicyTest StreamBudgetTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$test; done
           for f in app/src/main/assets/{app,status,social}.js; do node --check "$f"; done
           python3 -m py_compile tools/build.py tools/update_manifest.py app/src/main/assets/lookup_worker.py app/src/main/assets/tag_mp4.py app/src/main/assets/read_lyrics.py
       - name: Social extractor parser regression
