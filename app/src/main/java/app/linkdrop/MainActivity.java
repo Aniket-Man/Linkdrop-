@@ -272,6 +272,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();if(ready){js("if(window.statusOnResume)statusOnResume()");restoreUpdate(UpdateManager.prefs(this).getBoolean("autoUpdate",true));checkUpdates(false);}}
     private void checkUpdates(boolean manual){
+        if(UpdateManager.isPreview(this)){if(manual)js("updateFailed(\'Preview builds are updated manually from GitHub Actions.\')");return;}
         if(updateDownloading)return;
         if(updateChecking){if(manual)js("updateChecking()");return;}
         if(!manual){
@@ -437,7 +438,7 @@ public class MainActivity extends Activity {
         });}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->{try{UpdateManager.install(MainActivity.this);}catch(Exception ex){message(ex.getMessage());}});}
         @JavascriptInterface public String getVideoTransport(){return getSharedPreferences("settings",0).getString("videoTransport","gateway");}
-        @JavascriptInterface public boolean supportsCronet(){return android.os.Build.VERSION.SDK_INT>=34;}
+        @JavascriptInterface public boolean supportsCronet(){return Engine.supportsCronet();}
         @JavascriptInterface public boolean supportsTlsAria(){return Engine.hasTlsAria(getApplicationContext());}
         @JavascriptInterface public void setVideoTransport(String value){if(Arrays.asList("gateway","tls","cronet").contains(value))getSharedPreferences("settings",0).edit().putString("videoTransport",value).apply();}
         @JavascriptInterface public boolean getFastMetered(){return getSharedPreferences("settings",0).getBoolean("fastMetered",false);}

@@ -295,6 +295,7 @@ public class TransferService extends Service {
                                 if(expected>0)sizes[i]=expected;
                                 long observed=Math.max(0,count);if(sizes[i]>0)observed=Math.min(observed,sizes[i]);
                                 bytes[i]=restart?0:Math.max(bytes[i],observed);engines[i]=engine;
+                                stats.engine(i==0?"video":"audio",engine);
                                 if(restart)stats.restartProgress();
                                 long sum=bytes[0]+bytes[1],total=sizes[0]>0&&sizes[1]>0&&sizes[0]<=Long.MAX_VALUE-sizes[1]?sizes[0]+sizes[1]:0;
                                 stats.sample("combined streams",sum,total,0,-1,SystemClock.elapsedRealtime());
@@ -397,13 +398,13 @@ public class TransferService extends Service {
             boolean resuming=resumable&&ResumeFiles.prepare(folder,source,o.optString("selector"));
             String fresh=music||resuming?null:Engine.freshInfo(source);
             String expectedExt=o.optString("ext");
-            boolean preferVideo=video&&!social&&!music&&!resuming&&Engine.hasAria(this);
+            boolean preferVideo=video&&!social&&!music&&!resuming&&Engine.hasPreferredVideoTransport(this);
             if(preferVideo&&fresh==null){
                 update(id,title,"Refreshing download formats",-1,true);
                 fresh=Engine.lookup(this,operation,Arrays.asList("--dump-single-json","--skip-download","--",source));
                 Engine.rememberInfo(source,fresh);
             }
-            JSONObject exact=!social&&!music&&!split&&(video||"audio".equals(o.optString("mode")))&&Engine.hasAria(this)
+            JSONObject exact=!social&&!music&&!split&&(video?preferVideo:"audio".equals(o.optString("mode"))&&Engine.hasAria(this))
                 ? (video?Engine.preferredVideoFormat(fresh,o.optString("selector"),expectedExt):Engine.ariaMediaFormat(fresh,o.optString("selector"),expectedExt)):null;
             JSONObject[] pair=preferVideo&&split?Engine.splitMediaFormats(fresh,o.optString("selector"),expectedExt):null;
             int target=Math.max(1,networkConnections(true)/activeCount());
@@ -411,7 +412,7 @@ public class TransferService extends Service {
             int requested=pair!=null?Math.min(fair,Math.max(target,1+(pair[0].optLong("media_size")>0?TurboPolicy.fileCap(pair[0].optLong("media_size"),true):TurboPolicy.MAX_CONNECTIONS))):exact==null?Math.min(fair,target):Math.min(fair,Math.max(target,TurboPolicy.fileCap(exact.optLong("media_size"),true)));
             int granted=social?1:reserveConnections(id,requested,operation);
             int fragments=Math.min(granted,target);
-            String initialRouteNote=video?(resuming?"resuming existing transfer":!Engine.hasAria(this)?"aria2 unavailable":split&&pair==null?"split formats not eligible":!split&&exact==null?MediaFormatPolicy.rejection(fresh,o.optString("selector"),expectedExt):""):"";
+            String initialRouteNote=video?(resuming?"resuming existing transfer":!Engine.hasPreferredVideoTransport(this)?"preferred engine unavailable":split&&pair==null?"split formats not eligible":!split&&exact==null?MediaFormatPolicy.rejection(fresh,o.optString("selector"),expectedExt):""):"";
             final String[] routeNote={initialRouteNote};
             android.util.Log.i("LinkDropTiming","media route: "+(routeNote[0].isEmpty()?"eligible or native audio":routeNote[0])+"; budget="+granted);
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
@@ -421,6 +422,7 @@ public class TransferService extends Service {
                     String[] f=line.split("\\|",-1); int pct=-1;
                     try {pct=Math.max(0,Math.min(100,(int)Double.parseDouble(f[1].replace("%","").trim())));} catch(Exception ignored) {}
                     String phase=(!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video")+" · yt-dlp · up to "+fragments+" fragment workers"+(routeNote[0].isEmpty()?"":" · "+routeNote[0]);
+                    stats.engine(video&&!(f.length>2&&f[2].equals("none"))?"video":"audio","yt-dlp");
                     stats.sample(stat(f,10),DownloadStats.number(stat(f,6)),DownloadStats.number(stat(f,7)),DownloadStats.number(stat(f,8)),DownloadStats.number(stat(f,9)),SystemClock.elapsedRealtime());
                     update(id,title,phase,pct,false,stats.speed().isEmpty()?stat(f,3):stats.speed(),stats.downloaded().isEmpty()?stat(f,4):stats.downloaded(),stats.eta().isEmpty()?stat(f,5):stats.eta());
                 } else if (line.contains("LD_PROCESS")||line.startsWith("[Merger]")||line.startsWith("[ExtractAudio]")) {
@@ -444,6 +446,7 @@ public class TransferService extends Service {
             }
             if(!completed&&exact!=null&&(video||granted>1)&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
                 if(engine.startsWith("yt-dlp")){routeNote[0]=engine;stats.restartProgress();}
+                stats.engine(video?"video":"audio",engine);
                 stats.sample("aria media",bytes,total,0,-1,SystemClock.elapsedRealtime());
                 update(id,title,(video?"Downloading video":"Downloading audio")+" · "+engine,
                     total>0?(int)Math.min(100,bytes*100.0/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());
@@ -592,7 +595,7 @@ public class TransferService extends Service {
                     catch(Exception ex){report.put("jpg","failed");warning+="Separate artwork could not be saved. ";}
                 }
             }
-            Transfers.summary(this,id,Video.obj("speed",stats.average(),"downloaded",DownloadStats.size(file.length()),"eta",stats.elapsed(SystemClock.elapsedRealtime())));
+            Transfers.summary(this,id,Video.obj("speed",stats.average(),"downloaded",DownloadStats.size(file.length()),"eta",stats.elapsed(SystemClock.elapsedRealtime()),"engine",stats.engineSummary(),"transferSeconds",stats.transferSeconds(),"transferBytes",stats.transferBytes()));
             Transfers.assets(this,id,report);
             if(music&&o.optString("manualSource").isEmpty())Music.rememberDownloaded(this,track,source);
             Transfers.state(this,id,"done",warning.trim());
