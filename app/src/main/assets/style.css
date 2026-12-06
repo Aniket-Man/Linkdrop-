@@ -93,3 +93,5 @@ nav{padding:7px 12px 8px}nav>div{gap:5px}nav button{min-width:0;max-width:none;m
 #explore .linkbox{margin-top:0}#musicSearchKinds{margin:0 0 12px}.music-search-status{color:var(--soft);font-size:13px;margin:0 0 10px}.music-search-result{width:100%;text-align:left;display:flex;align-items:center;gap:11px;padding:12px;background:white;border:1px solid var(--line);border-radius:13px;margin:7px 0}.music-search-result .tile{width:52px;height:52px;position:relative;overflow:hidden;flex:0 0 52px}.music-search-copy{min-width:0;flex:1;display:grid;gap:3px}.music-search-copy strong{font-size:14px;overflow-wrap:anywhere}.music-search-copy small{font-size:12px;color:var(--soft)}.music-search-result>svg{width:17px;flex-shrink:0;color:var(--green)}
 
 #musicSearchKinds{display:flex;flex-wrap:wrap;gap:4px}#musicSearchKinds button{flex:1 1 28%;min-width:0;font-size:12px}#musicResultsHeading{min-width:0;overflow-wrap:anywhere}#musicBrowseBack{flex-shrink:0}
+
+#savedPlaylists{margin-bottom:12px}#repairMusicBatch{margin:4px 0 15px}#savedPlaylists .smallbtn{flex-shrink:0}

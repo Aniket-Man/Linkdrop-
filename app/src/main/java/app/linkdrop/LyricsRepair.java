@@ -22,7 +22,8 @@ final class LyricsRepair {
             }
         }
     }
-    static void repair(Context ctx,String id)throws Exception{
+    static void repair(Context ctx,String id)throws Exception{repair(ctx,id,false);}
+    static void repair(Context ctx,String id,boolean full)throws Exception{
         JSONObject job=Transfers.get(id);
         if(job==null||!"done".equals(job.optString("state"))||!"music".equals(job.getJSONObject("option").optString("mode")))throw new IOException("Select a completed music download");
         Uri original=Uri.parse(job.optString("uri"));String name;
@@ -35,7 +36,7 @@ final class LyricsRepair {
         if(!ext.matches("flac|mp3|m4a|mp4|opus|ogg"))throw new IOException("This audio format cannot be repaired directly");
         String plain=readSidecar(ctx,stem+".txt"),synced=readSidecar(ctx,stem+".lrc");
         if(plain.isEmpty()&&!synced.isEmpty())plain=Lyrics.plainFromLrc(synced);
-        if(plain.isEmpty())throw new IOException("No saved lyrics found beside this audio file");
+        if(plain.isEmpty()&&!full)throw new IOException("No saved lyrics found beside this audio file");
         File folder=new File(ctx.getCacheDir(),"repair-"+java.util.UUID.randomUUID());
         if(!folder.mkdir())throw new IOException("Could not prepare repair");
         Uri pending=null;
@@ -45,8 +46,20 @@ final class LyricsRepair {
                 if(in==null)throw new IOException("Could not open original audio");Engine.copy(in,out);
             }
             JSONObject tags=new JSONObject();tags.put("lyrics",plain);if(!synced.isEmpty())tags.put("syncedLyrics",synced);
-            File repaired=Engine.embedLyrics(ctx,new Engine.Task(),source,tags);
-            ContentValues v=new ContentValues();v.put(MediaStore.Downloads.DISPLAY_NAME,stem+" (lyrics repaired)."+ext);
+            Engine.Task task=new Engine.Task();File repaired;
+            if(full){
+                JSONObject track=job.getJSONObject("option").optJSONObject("track");if(track==null)throw new IOException("Missing original track details");
+                track=new JSONObject(track.toString());
+                if(plain.isEmpty()){
+                    JSONObject found=Lyrics.lookup(ctx,task,source,track,true);
+                    if(found!=null){plain=found.optString("plain");synced=found.optString("synced");}
+                }
+                if(!plain.isEmpty())track.put("lyrics",plain);
+                if(!synced.isEmpty())track.put("syncedLyrics",synced);
+                File cover=null;try{cover=Music.cover(ctx,track,folder,task,url->{});if(cover!=null)cover=Engine.normalizeCover(cover);}catch(Exception ex){task.check();}
+                repaired=Engine.tagMusic(ctx,task,source,cover,track);
+            }else repaired=Engine.embedLyrics(ctx,task,source,tags);
+            ContentValues v=new ContentValues();v.put(MediaStore.Downloads.DISPLAY_NAME,stem+(full?" (metadata repaired).":" (lyrics repaired).")+ext);
             String mime=ctx.getContentResolver().getType(original);v.put(MediaStore.Downloads.MIME_TYPE,mime==null?"audio/"+ext:mime);
             v.put(MediaStore.Downloads.RELATIVE_PATH,DIR);v.put(MediaStore.Downloads.IS_PENDING,1);
             pending=ctx.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,v);if(pending==null)throw new IOException("Could not create repaired copy");
@@ -55,7 +68,7 @@ final class LyricsRepair {
             }
             v.clear();v.put(MediaStore.Downloads.IS_PENDING,0);
             if(ctx.getContentResolver().update(pending,v,null,null)!=1)throw new IOException("Could not publish repaired copy");
-            JSONObject report=job.optJSONObject("assets");report=report==null?new JSONObject():new JSONObject(report.toString());report.put("embeddedLyrics","verified");report.remove("embedError");
+            JSONObject report=job.optJSONObject("assets");report=report==null?new JSONObject():new JSONObject(report.toString());if(!full){report.put("embeddedLyrics","verified");report.remove("embedError");}else report.put("metadataRepair","Copy saved; review tags and artwork.");
             report.put("repair","Repaired copy saved; original audio and separate lyrics retained.");
             Transfers.repaired(ctx,id,pending,report);pending=null;
         }finally{if(pending!=null)try{ctx.getContentResolver().delete(pending,null,null);}catch(Exception ignored){}Engine.remove(folder);}

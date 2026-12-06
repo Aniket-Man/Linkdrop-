@@ -222,6 +222,7 @@ public class MainActivity extends Activity {
                 List<JSONObject> batch=new ArrayList<>();
                 for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))batch.add(musicOption(o,quality,extras));}
                 requested=batch.size();added=Transfers.addBatch(this,media,batch);
+                if(media.optString("url").startsWith("https://open.spotify.com/playlist/"))PlaylistSync.remember(this,media.optString("url"),media.optString("title"),quality,extras);
             } else {
                 JSONObject chosen="music".equals(option.optString("mode"))?musicOption(option,quality,extras):new JSONObject(option.toString());
                 if(SocialUrl.supported(media.optString("url"))){chosen.put("platform",SocialUrl.platform(media.optString("url")));chosen.put("caption",extras.optBoolean("socialCaption")?media.optString("description"):"");}
@@ -352,11 +353,43 @@ public class MainActivity extends Activity {
             else message("This song is not waiting for a manual match.");
         });}
         @JavascriptInterface public void retry(String id){runOnUiThread(()->{if(Transfers.retry(MainActivity.this,id))startTransfers(null);});}
+        @JavascriptInterface public String savedPlaylists(){return PlaylistSync.list(MainActivity.this).toString();}
+        @JavascriptInterface public void syncPlaylist(String raw){runOnUiThread(()->{
+            JSONObject saved=PlaylistSync.get(MainActivity.this,raw);if(saved==null){message("Saved playlist not found.");return;}
+            pool.submit(()->{
+                try{
+                    Engine.Task job=new Engine.Task();JSONObject refreshed=Music.inspect(saved.getString("url"),job);
+                    JSONArray tracks=refreshed.getJSONArray("audio");List<JSONObject> batch=new ArrayList<>();
+                    for(int n=0;n<tracks.length();n++){
+                        JSONObject item=tracks.optJSONObject(n);
+                        if(item!=null&&"music".equals(item.optString("mode")))batch.add(musicOption(item,saved.getString("quality"),saved.getJSONObject("extras")));
+                    }
+                    int added=Transfers.addBatch(MainActivity.this,refreshed,batch);
+                    runOnUiThread(()->{if(added>0)startTransfers(null);message(added+" added · "+(batch.size()-added)+" already saved or queued");js("refreshJobs()");js("playlistSyncFinished()");});
+                }catch(Exception ex){runOnUiThread(()->{message("Playlist sync unavailable. Try again later.");js("playlistSyncFinished()");});}
+            });
+        });}
         @JavascriptInterface public void repairLyrics(String id){runOnUiThread(()->{
             if(!repairing.add(id))return;
             pool.submit(()->{try{LyricsRepair.repair(getApplicationContext(),id);runOnUiThread(()->{message("Lyrics repaired. Original audio retained.");js("refreshJobs()");});}
             catch(Exception e){runOnUiThread(()->message("Repair failed: "+(e.getMessage()==null?"Could not read or write audio":e.getMessage())));}
             finally{runOnUiThread(()->{repairing.remove(id);js("repairFinished()");});}});
+        });}
+        @JavascriptInterface public void repairMusicBatch(String raw){runOnUiThread(()->{
+            if(!repairing.add("batch"))return;
+            pool.submit(()->{
+                int ok=0,failed=0;
+                try{JSONArray ids=new JSONArray(raw);Set<String> unique=new LinkedHashSet<>();
+                    for(int i=0;i<Math.min(50,ids.length());i++)unique.add(ids.getString(i));
+                    for(String id:unique){
+                        synchronized(repairing){if(!repairing.add(id)){failed++;continue;}}
+                        try{LyricsRepair.repair(getApplicationContext(),id,true);ok++;}catch(Exception e){failed++;}
+                        finally{synchronized(repairing){repairing.remove(id);}}
+                    }
+                }catch(Exception ex){failed++;}
+                final int success=ok,errors=failed;
+                runOnUiThread(()->{repairing.remove("batch");message(success+" repaired · "+errors+" unavailable");js("refreshJobs()");js("batchRepairFinished()");});
+            });
         });}
         @JavascriptInterface public void open(String id){runOnUiThread(()->openFile(id));}
     }

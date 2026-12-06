@@ -53,6 +53,9 @@ final class Music {
             JSONObject a=e.optJSONObject(k);if(a!=null&&!a.optString("name","").isEmpty()){album=a.optString("name");break;}
         }
         JSONObject t=Video.obj("title",title,"artist",artist,"duration",ms/1000,"album",album,"trackUrl",trackUrl);
+        String isrc=e.optString("isrc");
+        JSONObject identifiers=e.optJSONObject("external_ids");if(identifiers!=null&&isrc.isEmpty())isrc=identifiers.optString("isrc");
+        isrc=validIsrc(isrc);if(!isrc.isEmpty())t.put("isrc",isrc);
         String image=entityArtwork(e);
         if(!image.isEmpty())t.put("artwork",image);
         return t;
@@ -68,6 +71,7 @@ final class Music {
         if(known>0&&candidate>0&&Math.abs(known-candidate)>Math.max(8,known/20))return;
         if(known<=0&&candidate>0)target.put("duration",candidate);
         if(target.optString("album").isEmpty()&&!from.optString("album").isEmpty())target.put("album",from.optString("album"));
+        if(target.optString("isrc").isEmpty()&&!validIsrc(from.optString("isrc")).isEmpty())target.put("isrc",validIsrc(from.optString("isrc")));
         if(target.optString("artwork").isEmpty()&&artworkUrl(from.optString("artwork")))target.put("artwork",from.optString("artwork"));
     }
     private static String nameOf(Object v){
@@ -334,6 +338,36 @@ final class Music {
         for(String word:Arrays.asList("cover","karaoke","reaction","remix","live","slowed","sped up","instrumental"))if(contains(ct,word)&&!contains(title,word))return false;
         long d=t.optLong("duration"),actual=candidate.optLong("duration");return d<=0||actual<=0||Math.abs(d-actual)<=Math.max(8,d/20);
     }
+    private static String validIsrc(String raw){
+        String value=raw==null?"":raw.replace("-","").trim().toUpperCase(Locale.ROOT);
+        return value.matches("[A-Z]{2}[A-Z0-9]{3}[0-9]{7}")?value:"";
+    }
+    private static List<String> recordingQueries(JSONObject t,Engine.Task task)throws Exception{
+        String code=validIsrc(t.optString("isrc"));
+        if(code.isEmpty()){
+            String url=t.optString("trackUrl");
+            if(!t.optBoolean("directDetailsChecked")&&url.matches("https://open\\.spotify\\.com/track/[A-Za-z0-9]{22}")){
+                try{mergeMissing(t,track(entity(get("https://open.spotify.com/embed"+URI.create(url).getPath(),task))));}
+                catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
+                code=validIsrc(t.optString("isrc"));
+            }
+        }
+        if(code.isEmpty())return Collections.emptyList();
+        rateLimit(false);task.check();
+        JSONObject data=new JSONObject(get("https://musicbrainz.org/ws/2/isrc/"+code+"?fmt=json&inc=artist-credits+url-rels",task));
+        JSONArray items=data.optJSONArray("recordings");if(items==null)return Collections.emptyList();
+        LinkedHashSet<String> verified=new LinkedHashSet<>();
+        for(int i=0;i<Math.min(10,items.length());i++){
+            JSONObject hit=items.optJSONObject(i);if(hit==null)continue;
+            JSONArray credits=hit.optJSONArray("artist-credit");StringBuilder artist=new StringBuilder();
+            if(credits!=null)for(int j=0;j<credits.length();j++){
+                JSONObject credit=credits.optJSONObject(j);if(credit!=null)artist.append(credit.optString("name")).append(" ");
+            }
+            if(MatchFallback.score(t.optString("title"),t.optString("artist"),t.optLong("duration"),hit.optString("title"),artist.toString(),hit.optLong("length")/1000)<80)continue;
+            String q=(hit.optString("title")+" "+artist.toString()).trim();if(q.length()<=300)verified.add(q);
+        }
+        return new ArrayList<>(verified);
+    }
     private static final java.util.concurrent.Semaphore fallbackSlots=new java.util.concurrent.Semaphore(2,true);
     private static JSONObject search(Context ctx,Engine.Task task,String query)throws Exception{
         for(int attempt=0;;attempt++){
@@ -415,7 +449,10 @@ final class Music {
                 // A transient catalogue outage is not a match; the original generic fallback remains available.
             }
             Map<String,JSONObject> candidates=new LinkedHashMap<>();
-            for(String query:MatchFallback.queries(title,artist,t.optString("album"))){
+            LinkedHashSet<String> queries=new LinkedHashSet<>(MatchFallback.queries(title,artist,t.optString("album")));
+            try{queries.addAll(recordingQueries(t,task));}catch(InterruptedException ex){throw ex;}catch(Exception ex){task.check();}
+            int queryCount=0;
+            for(String query:queries){if(++queryCount>4)break;
                 task.check();
                 JSONArray hits=search(ctx,task,"ytsearch8:"+query).optJSONArray("entries");
                 if(hits==null)continue;
