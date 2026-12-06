@@ -21,6 +21,16 @@ class RangeAdmission:
         self.trial = False
         self.hold = 0
 
+    def expand(self, maximum):
+        with self.cv:
+            if maximum > self.maximum:
+                self.maximum = maximum
+                self.target = min(maximum, self.target + 1)
+                self.trial = False
+                self.previous = 0
+                self.hold = 1
+                self.cv.notify_all()
+
     def enter(self):
         with self.cv:
             self.cv.wait_for(lambda: self.closed or self.active < self.target)
@@ -249,7 +259,7 @@ class GatewayRequest(http.server.BaseHTTPRequestHandler):
             self.server.admission.leave()
 
 
-def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None, media=False, yt_dlp="", reason=None, initial=0):
+def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None, media=False, yt_dlp="", reason=None, initial=0, ceiling=0):
     def unsupported(why):
         if reason is not None: reason.append(why)
         return None
@@ -274,8 +284,9 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         details = info(response, final)
         if shutil.disk_usage(folder).free < total * 2 + RESERVE:
             raise Failure("storage")
-        maximum = min(maximum, 1 if total < 10 * 1024**2 else 2 if total < 50 * 1024**2 else 4 if total < 250 * 1024**2
-                      else 6 if total < 1024**3 else 8)
+        size_cap = 1 if total < 10 * 1024**2 else 2 if total < 50 * 1024**2 else 4 if total < 250 * 1024**2 else 6 if total < 1024**3 else 8
+        maximum = min(maximum, size_cap)
+        ceiling = max(maximum, min(ceiling, size_cap, maximum + 1))
         if maximum < (1 if media else 2):
             return unsupported("connection budget too low")
     finally:
@@ -295,7 +306,9 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         discard_acceleration(folder)
     record(checkpoint, identity)
     keep = False
-    gateway = RangeGateway(final, etag, total, {**headers, "Connection": "keep-alive"}, ssl_context, maximum, initial)
+    gateway = RangeGateway(final, etag, total, {**headers, "Connection": "keep-alive"}, ssl_context, ceiling, initial)
+    gateway.admission.maximum = maximum
+    gateway.admission.target = min(gateway.admission.target, maximum)
     process = thread = None
     parent = os.getpid()
     libc = ctypes.CDLL(None)
@@ -307,7 +320,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
     try:
         options = [
             executable, "--no-conf=true", "--enable-rpc=false", "--no-netrc=true",
-            "--all-proxy=", "--max-connection-per-server=" + str(maximum), "--split=" + str(maximum),
+            "--all-proxy=", --max-connection-per-server=" + str(ceiling), "--split=" + str(ceiling),
             "--min-split-size=1M", "--max-tries=1", "--connect-timeout=10", "--timeout=20",
             "--file-allocation=none", "--allow-overwrite=false", "--auto-file-renaming=false",
             "--continue=" + ("true" if resume else "false"), "--auto-save-interval=1",
@@ -321,7 +334,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         cookies = folder / "external-empty.cookies"
         if media and yt_dlp:
             try:
-                options = upstream_aria_options(yt_dlp, executable, output, maximum, resume,
+                options = upstream_aria_options(yt_dlp, executable, output, ceiling, resume,
                                                 options[-1], cookies)
             except (ImportError, AttributeError, TypeError, ValueError, OSError):
                 # Preserve compatibility if the pinned upstream API changes.
@@ -338,6 +351,9 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         report({"bytes": 0, "total": total, "engine": "aria2"})
         while process.poll() is None:
             time.sleep(.25)
+            if maximum < ceiling and (folder / "audio-finished").is_file():
+                gateway.admission.expand(ceiling)
+                maximum = ceiling
             count, failure = gateway.status()
             if failure:
                 raise failure

@@ -316,7 +316,8 @@ def main():
                 done = accelerate(args["url"], folder, ssl_context, send, args["aria"],
                                   args["connections"], args.get("media_size",0), args.get("headers"),
                                   media=True, yt_dlp=args.get("yt_dlp",""), reason=reason,
-                                  initial=max(0,min(8,int(args.get("initial_connections",0)))))
+                                  initial=max(0,min(8,int(args.get("initial_connections",0)))),
+                                  ceiling=max(0,min(8,int(args.get("ceiling",0)))))
                 if not done:
                     send({"done": True, "unsupported": True, "reason": reason[0] if reason else "aria2 unavailable"})
                     return

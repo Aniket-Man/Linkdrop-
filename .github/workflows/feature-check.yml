@@ -1,7 +1,7 @@
 name: LinkDrop 1.4 development checks
 on:
   push:
-    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel', 'feature/music-discovery-performance', 'feature/adaptive-turbo-universal', 'feature/turbo-stream-performance', 'feature/turbo-native-routing']
+    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel', 'feature/music-discovery-performance', 'feature/adaptive-turbo-universal', 'feature/turbo-stream-performance', 'feature/turbo-native-routing', 'feature/turbo-next-transports']
 permissions:
   contents: read
 jobs:
@@ -69,7 +69,7 @@ jobs:
           done
 
   native-preview:
-    if: github.ref == 'refs/heads/feature/turbo-stream-performance' || github.ref == 'refs/heads/feature/turbo-native-routing'
+    if: github.ref == 'refs/heads/feature/turbo-stream-performance' || github.ref == 'refs/heads/feature/turbo-native-routing' || github.ref == 'refs/heads/feature/turbo-next-transports'
     needs: checks
     runs-on: ubuntu-latest
     steps:

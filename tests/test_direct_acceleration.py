@@ -116,6 +116,19 @@ class HybridTest(unittest.TestCase):
         admission.close()
         self.assertFalse(admission.enter())
 
+    def test_live_handoff(self):
+        admission=worker.RangeAdmission(3,3)
+        admission.active=3
+        admission.expand(4)
+        self.assertEqual(admission.maximum,4)
+        self.assertEqual(admission.target,4)
+        self.assertTrue(admission.enter())
+        self.assertEqual(admission.active,4)
+        admission.expand(4)
+        self.assertEqual(admission.target,4)
+        admission.leave()
+        admission.close()
+
     def test_stable_learning_and_initial_hint(self):
         admission=worker.RangeAdmission(4,initial=8)
         self.assertEqual(admission.target,4)

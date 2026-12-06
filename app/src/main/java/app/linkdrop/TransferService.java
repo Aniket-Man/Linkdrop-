@@ -271,6 +271,12 @@ public class TransferService extends Service {
         boolean parallel=granted>=2;
         int audioConnections=1,videoConnections=parallel?StreamBudget.video(granted,v):1;
         int[] allocations={videoConnections,audioConnections};
+        int videoCeiling=parallel?Math.min(granted,v>0?TurboPolicy.fileCap(v,true):TurboPolicy.MAX_CONNECTIONS):1;
+        boolean handoff=videoCeiling>videoConnections;
+        File videoFolder=new File(folder,"video-stream");
+        if(!videoFolder.mkdirs()&&!videoFolder.isDirectory())throw new IOException("Could not create video folder.");
+        File handoffFile=new File(videoFolder,"audio-finished");
+        java.nio.file.Files.deleteIfExists(handoffFile.toPath());
         long[] bytes={0,0},sizes={v,a};boolean[] finished={false,false};
         String[] engines={"pending","pending"};
         Engine.Task[] tasks={parent.child(),parent.child()};
@@ -283,7 +289,7 @@ public class TransferService extends Service {
                 done.submit(()->{
                     tasks[i].bindRunner();
                     try{
-                        files[i]=Engine.exactStream(this,tasks[i],new File(folder,i==0?"video-stream":"audio-stream"),raw,formats[i],allocations[i],i==0,(count,expected,engine)->{
+                        files[i]=Engine.exactStream(this,tasks[i],new File(folder,i==0?"video-stream":"audio-stream"),raw,formats[i],allocations[i],i==0,i==0?videoCeiling:allocations[i],(count,expected,engine)->{
                             synchronized(bytes){
                                 boolean restart=count==0&&bytes[i]>0&&engine.startsWith("yt-dlp")&&!engines[i].startsWith("yt-dlp");
                                 if(expected>0)sizes[i]=expected;
@@ -298,7 +304,13 @@ public class TransferService extends Service {
                         });
                         synchronized(bytes){
                             sizes[i]=bytes[i]=files[i].length();finished[i]=true;
-                            if(parallel)connections.shrink(id,(finished[0]?0:videoConnections)+(finished[1]?0:audioConnections));
+                            if(parallel){
+                                if(i==1&&handoff&&!finished[0]){
+                                    try{java.nio.file.Files.createFile(handoffFile.toPath());}
+                                    catch(IOException e){android.util.Log.w("LinkDropTiming","Audio slot handoff marker unavailable");}
+                                }else if(finished[0])connections.shrink(id,finished[1]?0:audioConnections);
+                                else connections.shrink(id,videoConnections);
+                            }
                         }
                         return i;
                     }finally{tasks[i].unbindRunner();}
