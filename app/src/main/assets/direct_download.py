@@ -313,17 +313,23 @@ def main():
         if args.get("media") or args.get("media_size"):
             reason=[]
             try:
-                done = accelerate(args["url"], folder, ssl_context, send, args["aria"],
+                done = None
+                if args.get("direct_tls"):
+                    done = direct_tls_media(args["url"], folder, ssl_context, send, args["aria"],
+                                            args.get("media_size",0), args.get("headers",{}))
+                if done is None:
+                    done = accelerate(args["url"], folder, ssl_context, send, args["aria"],
                                   args["connections"], args.get("media_size",0), args.get("headers"),
                                   media=True, yt_dlp=args.get("yt_dlp",""), reason=reason,
-                                  initial=max(0,min(8,int(args.get("initial_connections",0)))))
+                                  initial=max(0,min(8,int(args.get("initial_connections",0)))),
+                                  ceiling=max(0,min(8,int(args.get("ceiling",0)))))
                 if not done:
                     send({"done": True, "unsupported": True, "reason": reason[0] if reason else "aria2 unavailable"})
                     return
                 output, size, details = done
                 os.replace(output, folder / "data.part")
-                send({"bytes": size, "total": size, "engine": "aria2"})
-                send({"done": True, "engine": "aria2", "preferred_connections": details.get("preferred_connections",0)})
+                send({"bytes": size, "total": size, "engine": details.get("engine","aria2")})
+                send({"done": True, "engine": details.get("engine","aria2"), "preferred_connections": details.get("preferred_connections",0)})
             finally:
                 discard_acceleration(folder)
         else:

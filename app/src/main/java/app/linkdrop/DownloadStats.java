@@ -4,10 +4,22 @@ final class DownloadStats {
     private long start, transferStart=-1, transferEnd=-1, bytes, previousBytes, partBytes, total;
     private long restored, windowAt=-1,windowBytes;
     private String part="";
+    private String videoEngine="",audioEngine="";
     private double speed;
     private long eta=-1;
     DownloadStats(long start){this.start=start;}
     static long number(String s){try{double d=Double.parseDouble(s);return Double.isFinite(d)&&d>=0&&d<Long.MAX_VALUE?(long)d:-1;}catch(Exception e){return -1;}}
+    synchronized void engine(String role,String label){
+        String name=label.startsWith("aria2 TLS")?"aria2 TLS":label.startsWith("aria2")?"Adaptive aria2":
+            label.startsWith("Cronet")?label:label.startsWith("yt-dlp")?"yt-dlp":"";
+        if("video".equals(role))videoEngine=name;else if("audio".equals(role))audioEngine=name;
+    }
+    synchronized String engineSummary(){
+        if(videoEngine.isEmpty())return audioEngine;
+        return audioEngine.isEmpty()?videoEngine:"Video: "+videoEngine+" · Audio: "+audioEngine;
+    }
+    synchronized long transferSeconds(){return transferStart>=0&&transferEnd>=transferStart?(transferEnd-transferStart)/1000:-1;}
+    synchronized long transferBytes(){return Math.max(0,bytes-restored);}
     synchronized void restore(long count){if(transferStart<0)restored=Math.max(0,count);}
     synchronized void sample(String stream,long count,long expected,double rate,long seconds,long now){
         if(transferStart<0)transferStart=now;

@@ -1,7 +1,7 @@
 name: LinkDrop 1.4 development checks
 on:
   push:
-    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel', 'feature/music-discovery-performance', 'feature/adaptive-turbo-universal', 'feature/turbo-stream-performance', 'feature/turbo-native-routing']
+    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel', 'feature/music-discovery-performance', 'feature/adaptive-turbo-universal', 'feature/turbo-stream-performance', 'feature/turbo-native-routing', 'feature/turbo-next-transports']
 permissions:
   contents: read
 jobs:
@@ -16,8 +16,8 @@ jobs:
       - name: Unit and syntax checks
         run: |
           mkdir -p /tmp/linkdrop-tests
-          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles,Pipeline,TurboPolicy,ConnectionBudget,DirectFilePolicy,StreamBudget}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest,PipelineTest,TurboPolicyTest,DirectFilePolicyTest,StreamBudgetTest}.java
-          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest PipelineTest TurboPolicyTest DirectFilePolicyTest StreamBudgetTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
+          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles,Pipeline,TurboPolicy,ConnectionBudget,DirectFilePolicy,StreamBudget,CronetPolicy}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest,PipelineTest,TurboPolicyTest,DirectFilePolicyTest,StreamBudgetTest,CronetPolicyTest}.java
+          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest PipelineTest TurboPolicyTest DirectFilePolicyTest StreamBudgetTest CronetPolicyTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
           python3 tests/test_lookup_worker.py
           python3 tests/test_no_cooldown.py
           python3 tests/test_parallel_fallback.py
@@ -28,7 +28,8 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp -o "$RUNNER_TEMP/yt-dlp.pyz"
           printf '72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d  %s\n' "$RUNNER_TEMP/yt-dlp.pyz" | sha256sum -c -
           LINKDROP_TEST_YTDLP="$RUNNER_TEMP/yt-dlp.pyz" python3 tests/test_direct_acceleration.py
-          python3 -m py_compile tools/build.py app/src/main/assets/music_catalogue.py
+          python3 -m py_compile tools/build.py app/src/main/assets/{music_catalogue,direct_acceleration,direct_download}.py
+          bash -n tools/build_aria2_lab.sh
           for f in app/src/main/assets/{app,status,social}.js; do node --check "$f"; done
 
       - name: Exact media format routing fixtures
@@ -69,7 +70,7 @@ jobs:
           done
 
   native-preview:
-    if: github.ref == 'refs/heads/feature/turbo-stream-performance' || github.ref == 'refs/heads/feature/turbo-native-routing'
+    if: github.ref == 'refs/heads/feature/turbo-stream-performance' || github.ref == 'refs/heads/feature/turbo-native-routing' || github.ref == 'refs/heads/feature/turbo-next-transports'
     needs: checks
     runs-on: ubuntu-latest
     steps:
@@ -91,13 +92,20 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 https://dl.google.com/android/repository/android-ndk-r30-linux.zip -o "$RUNNER_TEMP/ndk-r30.zip"
           printf '5107f898313790e449e87eee2183d9a20602dee9  %s\n' "$RUNNER_TEMP/ndk-r30.zip" | sha1sum -c -
           unzip -q "$RUNNER_TEMP/ndk-r30.zip" -d "$RUNNER_TEMP"
-          tools/build_aria2_lab.sh "$RUNNER_TEMP/android-ndk-r30" "$RUNNER_TEMP/aria-candidate"
+          if [[ "$GITHUB_REF" == refs/heads/feature/turbo-next-transports ]]; then export LINKDROP_ARIA_TLS=1; fi
+          bash tools/build_aria2_lab.sh "$RUNNER_TEMP/android-ndk-r30" "$RUNNER_TEMP/aria-candidate"
       - name: Build local-testing APK, not a stable update
         run: |
-          python3 tools/build.py --abi arm64-v8a --aria2-candidate "$RUNNER_TEMP/aria-candidate" --output build/Linkdrop-turbo-preview-arm64.apk
+          python3 tools/build.py --preview --abi arm64-v8a --aria2-candidate "$RUNNER_TEMP/aria-candidate" --output build/Linkdrop-turbo-preview-arm64.apk
           python3 -c 'import zipfile; z=zipfile.ZipFile("build/Linkdrop-turbo-preview-arm64.apk"); assert "lib/arm64-v8a/libaria2c.so" in z.namelist() and "assets/licenses/aria2/COPYING" in z.namelist()'
           sha256sum build/Linkdrop-turbo-preview-arm64.apk > build/Linkdrop-turbo-preview-arm64.apk.sha256
-          tar -czf build/Linkdrop-turbo-preview-aria2-source.tar.gz -C "$RUNNER_TEMP/aria-candidate" aria2-1.37.0.tar.xz COPYING LICENSE.OpenSSL AUTHORS SHA256SUMS -C "$GITHUB_WORKSPACE" tools/build_aria2_lab.sh
+          extra=()
+          if [[ "$GITHUB_REF" == refs/heads/feature/turbo-next-transports ]]; then
+            test -f "$RUNNER_TEMP/aria-candidate/TLS-CANDIDATE"
+            extra=(openssl-3.5.10.tar.gz OPENSSL-LICENSE.txt TLS-CANDIDATE)
+            python3 -c 'import zipfile; z=zipfile.ZipFile("build/Linkdrop-turbo-preview-arm64.apk"); assert "assets/licenses/aria2/TLS-CANDIDATE" in z.namelist()'
+          fi
+          tar -czf build/Linkdrop-turbo-preview-aria2-source.tar.gz -C "$RUNNER_TEMP/aria-candidate" aria2-1.37.0.tar.xz COPYING LICENSE.OpenSSL AUTHORS SHA256SUMS "${extra[@]}" -C "$GITHUB_WORKSPACE" tools/build_aria2_lab.sh
       - uses: actions/upload-artifact@v4
         with:
           name: LinkDrop-turbo-native-local-preview

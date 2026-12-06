@@ -262,16 +262,31 @@ final class Engine {
         return new File(ctx.getApplicationInfo().nativeLibraryDir,"libaria2c.so").canExecute();
     }
 
+    static boolean supportsCronet(){
+        if(android.os.Build.VERSION.SDK_INT<31)return false;
+        try{
+            if(android.os.Build.VERSION.SDK_INT<34&&android.os.ext.SdkExtensions.getExtensionVersion(31)<7)return false;
+            Class.forName("android.net.http.HttpEngine");return true;
+        }catch(ClassNotFoundException|LinkageError|RuntimeException e){return false;}
+    }
+    static boolean hasPreferredVideoTransport(Context ctx){
+        return hasAria(ctx)||("cronet".equals(ctx.getSharedPreferences("settings",0).getString("videoTransport","gateway"))&&supportsCronet());
+    }
+
+    static boolean hasTlsAria(Context ctx){
+        if(!hasAria(ctx))return false;
+        try(InputStream input=ctx.getAssets().open("licenses/aria2/TLS-CANDIDATE")){return "openssl-3.5.10\nno-redirects\n".equals(text(input));}catch(IOException ex){return false;}
+    }
     static JSONObject ariaMediaFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext);}
-    static JSONObject preferredVideoFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext,true);}
+    static JSONObject preferredVideoFormat(String raw,String selector,String ext){JSONObject result=MediaFormatPolicy.ariaMediaFormat(raw,selector,ext,true);if(result!=null)try{result.put("video_transport",true);}catch(Exception ignored){}return result;}
     static JSONObject[] splitMediaFormats(String raw,String selector,String ext){return MediaFormatPolicy.splitMediaFormats(raw,selector,ext);}
-    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,boolean preferAria,DirectProgress progress)throws Exception{
+    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,boolean preferAria,int ceiling,DirectProgress progress)throws Exception{
         task.check();
         if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create stream folder.");
         String ext=format.getString("ext"),selector=format.getString("selector");long total=format.getLong("media_size");
         File file=new File(folder,"media."+ext);
         final String[] nativeLabel={"yt-dlp"};
-        if(preferAria&&downloadAcceleratedMedia(ctx,task,folder,format,connections,(bytes,expected,engine)->{if(engine.startsWith("yt-dlp"))nativeLabel[0]=engine;progress.update(bytes,expected,engine);})){
+        if(preferAria&&downloadAcceleratedMedia(ctx,task,folder,format,connections,ceiling,(bytes,expected,engine)->{if(engine.startsWith("yt-dlp"))nativeLabel[0]=engine;progress.update(bytes,expected,engine);})){
             Files.move(new File(folder,"data.part").toPath(),file.toPath());
         }else{
             progress.update(0,total,nativeLabel[0]);
@@ -299,8 +314,19 @@ final class Engine {
     }
 
     static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,DirectProgress progress)throws Exception {
-        if(connections<1||!hasAria(ctx))return false;
+        return downloadAcceleratedMedia(ctx,task,folder,format,connections,connections,progress);
+    }
+    static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,int ceiling,DirectProgress progress)throws Exception {
+        if(connections<1)return false;
         JSONObject request=new JSONObject(format.toString());request.put("media",true);
+        request.put("ceiling",Math.max(connections,Math.min(TurboPolicy.MAX_CONNECTIONS,ceiling)));
+        String transport=ctx.getSharedPreferences("settings",0).getString("videoTransport","gateway");
+        if(format.optBoolean("video_transport")&&"cronet".equals(transport)&&supportsCronet()){
+            if(CronetVideo.download(ctx,task,folder,format,progress))return true;
+            android.util.Log.i("LinkDropTiming","Cronet not eligible; using verified gateway");
+        }
+        if(!hasAria(ctx))return false;
+        if(format.optBoolean("video_transport")&&"tls".equals(transport)&&hasTlsAria(ctx))request.put("direct_tls",true);
         String history=turboHistoryKey(ctx,format.optLong("media_size"));
         android.content.SharedPreferences prefs=ctx.getSharedPreferences("turbo-history-v1",0);
         long now=System.currentTimeMillis();

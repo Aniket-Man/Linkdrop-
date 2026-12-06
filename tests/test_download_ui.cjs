@@ -24,13 +24,17 @@ const jobs=[
    const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
    const errors=[];page.on('pageerror',e=>errors.push(e.message));
    await page.addInitScript(initial=>{
-    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,updateSettings:()=>JSON.stringify({version:'1.3.3',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
+    window.testJobs=initial;window.Mobile=new Proxy({jobs:()=>JSON.stringify({jobs:window.testJobs}),getParallel:()=>2,getVideoTransport:()=> 'gateway',supportsTlsAria:()=>true,supportsCronet:()=>true,setVideoTransport:v=>{window.chosenTransport=v;},updateSettings:()=>JSON.stringify({version:'1.3.3',channel:'stable'})},{get:(o,k)=>o[k]||(()=>{})});
    },jobs);
    // Deterministic landscape and square image fixtures; never fetch external artwork during tests.
    await page.route('https://i.ytimg.com/**',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#416747"/><rect x="4" y="4" width="312" height="172" fill="none" stroke="#d8f78a" stroke-width="5"/><path d="M135 55L195 90L135 125Z" fill="#d8f78a"/></svg>'}));
    await page.route('https://i.scdn.co/**',route=>route.fulfill({contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"><rect width="180" height="180" fill="#a3b885"/><circle cx="90" cy="90" r="60" fill="#183e32"/><circle cx="90" cy="90" r="16" fill="#d8f78a"/></svg>'}));
    await page.goto('http://127.0.0.1:'+server.address().port);
    const assertRatio=async(locator,ratio)=>{const r=await locator.boundingBox();assert(r&&Math.abs(r.width/r.height-ratio)<.04,JSON.stringify(r));};
+   await page.evaluate(()=>{document.getElementById('overlay').hidden=false;});
+   await page.locator('#videoTransport').selectOption('cronet');assert.equal(await page.evaluate(()=>window.chosenTransport),'cronet');
+   await page.locator('#videoTransport').selectOption('tls');assert.equal(await page.evaluate(()=>window.chosenTransport),'tls');
+   await page.evaluate(()=>{document.getElementById('overlay').hidden=true;});
    await page.locator('#navLib').click();
    const row=page.locator('#allList [data-job="a"]');
    const dimensions=await row.evaluate(r=>({height:r.offsetHeight,title:r.querySelector('.info').offsetWidth,button:r.querySelector('.job-info-button').offsetWidth,bar:r.querySelector('.track').offsetWidth,overflow:document.documentElement.scrollWidth>innerWidth}));
