@@ -27,6 +27,8 @@ public class MainActivity extends Activity {
     private Engine.Task lookup;
     private Engine.Task catalogueTask;
     private int catalogueGeneration;
+    private int catalogueResultRequest=-1;
+    private JSONArray catalogueResults=new JSONArray();
     private final ExecutorService pool=Executors.newFixedThreadPool(3);
     private final ExecutorService playlistArtwork=Executors.newSingleThreadExecutor();
     private int generation;
@@ -301,18 +303,39 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void tab(String tab){runOnUiThread(()->{openedDownloads="library".equals(tab);openedUpdates="updates".equals(tab);});}
         @JavascriptInterface public void searchMusic(String query,String kind,int request){runOnUiThread(()->{
             if(query==null||query.trim().isEmpty()||query.length()>300||!MusicCatalogue.validKind(kind))return;
-            int seq=++catalogueGeneration;
+            int seq=++catalogueGeneration;catalogueResultRequest=-1;catalogueResults=new JSONArray();
             if(catalogueTask!=null)catalogueTask.cancel();
             Engine.Task job=new Engine.Task();catalogueTask=job;
             pool.submit(()->{
                 try{JSONArray items=MusicCatalogue.search(getApplicationContext(),job,query,kind);
-                    runOnUiThread(()->{if(seq==catalogueGeneration)js("musicSearchResults("+request+","+items+")");});
+                    runOnUiThread(()->{if(seq==catalogueGeneration){catalogueResultRequest=request;catalogueResults=items;js("musicSearchResults("+request+","+items+")");}});
                 }catch(Exception ex){String reason=ex.getMessage()==null?"Music search unavailable.":ex.getMessage();
                     runOnUiThread(()->{if(seq==catalogueGeneration)js("musicSearchError("+request+","+JSONObject.quote(reason)+")");});
                 }
             });
         });}
-        @JavascriptInterface public void cancelMusicSearch(){runOnUiThread(()->{catalogueGeneration++;if(catalogueTask!=null)catalogueTask.cancel();});}
+        @JavascriptInterface public void cancelMusicSearch(){runOnUiThread(()->{catalogueGeneration++;catalogueResultRequest=-1;catalogueResults=new JSONArray();if(catalogueTask!=null)catalogueTask.cancel();});}
+        @JavascriptInterface public void downloadCatalogue(int request,String raw,String quality,String extrasRaw){runOnUiThread(()->{
+            try{
+                if(request!=catalogueResultRequest||raw==null||raw.length()>2000||extrasRaw==null||extrasRaw.length()>1000||!AudioQuality.valid(quality))throw new IllegalArgumentException();
+                JSONArray ids=new JSONArray(raw);JSONObject supplied=new JSONObject(extrasRaw),extras=new JSONObject();
+                for(String k:Arrays.asList("cover","lyrics","lrc","txt","jpg"))extras.put(k,supplied.optBoolean(k,false));
+                if(ids.length()<1||ids.length()>100)throw new IllegalArgumentException();
+                Map<String,JSONObject> found=new HashMap<>();
+                for(int i=0;i<catalogueResults.length();i++){JSONObject hit=catalogueResults.optJSONObject(i);if(hit!=null&&Arrays.asList("song","video").contains(hit.optString("kind")))found.put(hit.optString("id"),hit);}
+                List<JSONObject> batch=new ArrayList<>();Set<String> unique=new HashSet<>();
+                for(int i=0;i<ids.length();i++){
+                    String id=ids.getString(i);if(!id.matches("[A-Za-z0-9_-]{11}")||!unique.add(id)||!found.containsKey(id))throw new IllegalArgumentException();
+                    JSONObject hit=found.get(id);String url="https://www.youtube.com/watch?v="+id;
+                    JSONObject track=Video.obj("title",hit.getString("title"),"artist",hit.getString("artist"),"duration",hit.optLong("duration"),"album",hit.optString("album"),"trackUrl",url,"artwork","");
+                    JSONObject option=Video.obj("mode","music","manualSource",url,"catalogueSource",url,"itemThumbnail","https://i.ytimg.com/vi/"+id+"/mqdefault.jpg","track",track,"detail",hit.optString("artist"),"ext","","bytes",0);
+                    batch.add(musicOption(option,quality,extras));
+                }
+                int added=Transfers.addBatch(MainActivity.this,Video.obj("url",batch.get(0).getString("catalogueSource"),"title","Explore Music"),batch);
+                if(added>0)startTransfers(null);
+                js("catalogueQueued("+added+","+(batch.size()-added)+")");
+            }catch(Exception ex){js("catalogueQueueError("+JSONObject.quote("Could not queue selected tracks. Refresh the collection and try again.")+")");}
+        });}
         @JavascriptInterface public void inspect(String value){runOnUiThread(()->MainActivity.this.inspect(value));}
         @JavascriptInterface public void clear(){runOnUiThread(()->{generation++;if(lookup!=null)lookup.cancel();media=null;lookupUrl=null;});}
         @JavascriptInterface public void paste(){runOnUiThread(()->{

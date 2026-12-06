@@ -1,7 +1,7 @@
 name: LinkDrop 1.4 development checks
 on:
   push:
-    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel', 'feature/music-discovery-performance']
+    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel', 'feature/music-discovery-performance', 'feature/adaptive-turbo-universal']
 permissions:
   contents: read
 jobs:

@@ -48,8 +48,8 @@ final class Transfers {
         ctx.getSharedPreferences("downloads",0).edit().putString("rows",rows.toString()).commit();
     }
     private static JSONObject newJob(JSONObject media,JSONObject option) throws JSONException {
-        return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):option.optString("itemTitle",media.getString("title")),
-            "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):option.optString("itemThumbnail",media.optString("thumbnail")));
+        return Video.obj("id",UUID.randomUUID().toString(),"url",option.optString("catalogueSource",media.getString("url")),"title",option.has("track")?option.getJSONObject("track").getString("title"):option.optString("itemTitle",media.getString("title")),
+            "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.has("catalogueSource")?option.optString("itemThumbnail"):option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):option.optString("itemThumbnail",media.optString("thumbnail")));
     }
     private static boolean readable(Context ctx,JSONObject row){
         String raw=row.optString("uri");if(raw.isEmpty())return false;

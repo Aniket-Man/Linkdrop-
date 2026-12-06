@@ -31,3 +31,10 @@ class LyricsFixture:
 assert api["lyrics_for"](LyricsFixture(),"abcdefghijk")[0]["plain"]=="test fixture"
 assert api["lyrics_for"](LyricsFixture(),"bad")==[]
 print("Lyrics source identity checks passed")
+
+assert api["mixed"]([dict(fixture[0],resultType="song"),{"resultType":"album","browseId":"MPREabc","title":"Album"}])[1]["kind"]=="album"
+class HomeFixture:
+    def get_home(self,limit):
+        return [{"contents":[fixture[0],{"browseId":"MPREabc","title":"Album"}]}]
+assert len(api["home"](HomeFixture()))==2
+print("Explore home and mixed search fixtures passed")
