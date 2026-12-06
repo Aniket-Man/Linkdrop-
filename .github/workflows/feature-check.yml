@@ -40,6 +40,11 @@ jobs:
       - name: Verify bundled acceleration binary
         run: |
           python3 -c 'import zipfile,hashlib; z=zipfile.ZipFile("build/Linkdrop-development-check.apk"); assert hashlib.sha256(z.read("lib/arm64-v8a/libaria2c.so")).hexdigest()=="9397aac0de54c8c15b8166486eb80bfe27937bd6d6b6af4bb8383b155213bec1"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkDrop-2-development-check
+          path: build/Linkdrop-development-check.apk
+          retention-days: 7
       - name: Report remaining asset gate
         run: |
           for n in 01 02 03 04; do

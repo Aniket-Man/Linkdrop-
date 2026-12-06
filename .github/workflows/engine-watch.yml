@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['feature/music-discovery-performance']
-    paths: ['.github/workflows/engine-watch.yml','tools/check_engines.py']
+    paths: ['.github/workflows/engine-watch.yml','tools/check_engines.py','tools/prepare_engine_update.py']
 permissions:
   contents: read
 jobs:
@@ -22,3 +22,38 @@ jobs:
         with:
           name: linkdrop-engine-report
           path: build/engine-report.json
+
+  candidate:
+    runs-on: ubuntu-latest
+    needs: report
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare stable upstream candidate with checksum verification
+        id: prepare
+        run: python3 tools/prepare_engine_update.py
+      - uses: actions/setup-java@v4
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;36.0.0'
+      - name: Run engine regression checks and build a non-release candidate
+        if: steps.prepare.outputs.changed == 'true'
+        run: |
+          python3 tests/test_lookup_worker.py
+          python3 tests/test_no_cooldown.py
+          python3 tests/test_parallel_fallback.py
+          python3 tests/test_music_catalogue.py
+          python3 tools/build.py --output build/LinkDrop-engine-candidate.apk
+          git diff -- tools/build.py app/src/main/java/app/linkdrop/Engine.java > build/engine-candidate.patch
+      - uses: actions/upload-artifact@v4
+        if: steps.prepare.outputs.changed == 'true'
+        with:
+          name: engine-candidate-${{ steps.prepare.outputs.version }}
+          path: |
+            build/LinkDrop-engine-candidate.apk
+            build/engine-candidate.patch
+          retention-days: 7
