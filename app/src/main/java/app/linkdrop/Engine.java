@@ -14,6 +14,7 @@ final class Engine {
 
     static class Task {
         private final java.util.Set<Process> processes=new java.util.HashSet<>();
+        private final java.util.Set<Task> children=new java.util.HashSet<>();
         private boolean canceled;
         private Thread runner;
         synchronized void bindRunner(){runner=Thread.currentThread();if(canceled)runner.interrupt();}
@@ -23,8 +24,11 @@ final class Engine {
             processes.add(p);
         }
         synchronized void detach(Process p){processes.remove(p);}
+        synchronized Task child() throws InterruptedException {check();Task t=new Task();children.add(t);return t;}
+        synchronized void releaseChild(Task t){children.remove(t);}
         synchronized void cancel(){
             canceled=true;
+            for(Task child:children)child.cancel();
             for(Process p:processes)try{p.destroyForcibly();}catch(RuntimeException ignored){}
             if(runner!=null)runner.interrupt();
         }
@@ -273,7 +277,7 @@ final class Engine {
                     !url.getHost().toLowerCase(Locale.ROOT).endsWith(".googlevideo.com")||
                     !ext.equals(format.optString("ext"))||!"https".equals(format.optString("protocol"))||
                     format.optBoolean("has_drm")||format.has("fragments")||
-                    format.optLong("filesize")<32*TurboPolicy.MIB)return null;
+                    format.optLong("filesize")<=0)return null;
                 JSONObject headers=format.optJSONObject("http_headers");
                 if(headers==null)headers=info.optJSONObject("http_headers");
                 JSONObject safe=new JSONObject();
@@ -285,10 +289,58 @@ final class Engine {
                         .filter(key->key.equalsIgnoreCase(name)).findFirst().get();
                     safe.put(canonical,value);
                 }
-                return Video.obj("url",url.toASCIIString(),"media_size",format.getLong("filesize"),"headers",safe);
+                return Video.obj("url",url.toASCIIString(),"media_size",format.getLong("filesize"),"headers",safe,"ext",ext);
             }
         }catch(Exception ignored){}
         return null;
+    }
+
+    /** Only the exact selected video and audio representations may be transferred in parallel.
+     * Return null for unsupported selectors, unknown sizes, or incompatible containers. */
+    static JSONObject[] splitMediaFormats(String raw,String selector,String outputExt){
+        if(raw==null||!selector.matches("[0-9]{1,6}\\+[0-9]{1,6}")||!Arrays.asList("mp4","webm","mkv").contains(outputExt))return null;
+        try{
+            String[] ids=selector.split("\\+");if(ids[0].equals(ids[1]))return null;
+            JSONArray formats=new JSONObject(raw).getJSONArray("formats");
+            JSONObject v=null,a=null;
+            for(int i=0;i<formats.length();i++){JSONObject x=formats.optJSONObject(i);if(x==null)continue;
+                if(ids[0].equals(x.optString("format_id")))v=x;
+                if(ids[1].equals(x.optString("format_id")))a=x;
+            }
+            if(v==null||a==null||!codec(v,"vcodec")||codec(v,"acodec")||codec(a,"vcodec")||!codec(a,"acodec"))return null;
+            String ve=v.optString("ext"),ae=a.optString("ext");
+            if(!Arrays.asList("mp4","webm").contains(ve)||!Arrays.asList("m4a","webm").contains(ae))return null;
+            if(!"mkv".equals(outputExt)&&!("mp4".equals(outputExt)&&"mp4".equals(ve)&&"m4a".equals(ae))&&!("webm".equals(outputExt)&&"webm".equals(ve)&&"webm".equals(ae)))return null;
+            JSONObject video=ariaMediaFormat(raw,ids[0],ve),audio=ariaMediaFormat(raw,ids[1],ae);
+            if(video==null||audio==null)return null;
+            video.put("selector",ids[0]);audio.put("selector",ids[1]);return new JSONObject[]{video,audio};
+        }catch(Exception e){return null;}
+    }
+    private static boolean codec(JSONObject f,String key){String c=f.optString(key,"");return !c.isEmpty()&&!"none".equals(c)&&!"null".equals(c);}
+    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,DirectProgress progress)throws Exception{
+        task.check();
+        if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create stream folder.");
+        String ext=format.getString("ext"),selector=format.getString("selector");long total=format.getLong("media_size");
+        File file=new File(folder,"media."+ext);
+        if(connections>1&&TurboPolicy.fileCap(total,true)>1&&downloadAcceleratedMedia(ctx,task,folder,format,connections,progress)){
+            Files.move(new File(folder,"data.part").toPath(),file.toPath());
+        }else{
+            File info=new File(folder,"lookup.json");
+            try{
+                Files.write(info.toPath(),raw.getBytes(StandardCharsets.UTF_8));
+                List<String> args=new ArrayList<>(Arrays.asList("--newline","--progress","--no-simulate","--no-warnings",
+                    "--progress-template","download:LDSTREAM|%(progress.downloaded_bytes)s",
+                    "--concurrent-fragments",Integer.toString(connections),"--abort-on-unavailable-fragments",
+                    "-f",selector,"-o",new File(folder,"media.%(ext)s").getPath(),"--load-info-json",info.getPath()));
+                run(ctx,task,args,line->{if(line.startsWith("LDSTREAM|")){long bytes=DownloadStats.number(line.substring(9));if(bytes>=0)progress.update(bytes,total,"yt-dlp");}});
+            }finally{info.delete();}
+        }
+        task.check();
+        if(!file.isFile()||file.length()!=total)throw new IOException("Selected stream length did not match its declared size.");
+        return file;
+    }
+    static File mergeExactStreams(Context ctx,Task task,File video,File audio,File output)throws Exception{
+        return audioTool(ctx,task,Arrays.asList("-i",video.getPath(),"-i",audio.getPath(),"-map","0:v:0","-map","1:a:0","-c","copy"),output);
     }
 
     static JSONObject downloadDirect(Context ctx,Task task,String url,File folder,String checksum,int limit,int connections,long network,DirectProgress progress)throws Exception {

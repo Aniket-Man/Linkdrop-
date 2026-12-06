@@ -27,3 +27,7 @@ python3 tools/build.py --aria2-candidate build/aria2-lab --output build/Linkdrop
 ```
 
 The NDK r30 Linux archive used for this build matched the SHA-1 published by Android. [Android NDK downloads](https://developer.android.com/ndk/downloads) · [aria2 1.37.0 source and releases](https://github.com/aria2/aria2/releases/tag/release-1.37.0)
+
+## Turbo stream performance development
+
+Exact selected direct video and audio streams can download independently in parallel when both representations have validated metadata and a shared lease of at least two connections. The video uses aria2 if the public range gateway confirms strong identity and range support; unsupported acceleration falls back to the exact selected native yt-dlp stream. Audio uses one native slot. Rate/auth/representation errors are propagated rather than retried through another engine. FFmpeg merges with stream copy in the finish stage. The 32 MiB media eligibility gate is removed; files below 10 MiB retain single-connection routing. Fast unmetered fragmented downloads may use up to eight workers within the shared budget. Gateway trials use five-second observations. Displayed gateway connections are active ranges, not socket counts. No measured speed claim; Android hardware and actual origin behavior must be tested. Persistent connection learning and origin keep-alive reuse remain follow-up work.

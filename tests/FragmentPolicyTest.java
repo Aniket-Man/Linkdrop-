@@ -2,7 +2,7 @@ package app.linkdrop;
 public class FragmentPolicyTest {
     private static void eq(int expected,int actual){if(expected!=actual)throw new AssertionError(expected+" != "+actual);}
     public static void main(String[] args){
-        eq(6,FragmentPolicy.workers(true,80000,false,false,0));
+        eq(8,FragmentPolicy.workers(true,80000,false,false,0));
         eq(4,FragmentPolicy.workers(true,15000,false,false,0));
         eq(3,FragmentPolicy.workers(true,1000,false,false,0));
         eq(2,FragmentPolicy.workers(false,80000,false,false,0));
