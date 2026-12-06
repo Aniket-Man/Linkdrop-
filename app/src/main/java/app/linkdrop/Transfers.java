@@ -92,6 +92,14 @@ final class Transfers {
         }
         return null;
     }
+    static synchronized boolean retryWithSource(Context ctx,String id,String source){
+        JSONObject j=get(id);
+        if(j==null||!"failed".equals(j.optString("state"))||!j.optString("message").contains("(LD-MATCH)"))return false;
+        JSONObject option=j.optJSONObject("option");
+        if(option==null||!"music".equals(option.optString("mode")))return false;
+        if(source==null||!source.matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}"))return false;
+        put(option,"manualSource",source);return retry(ctx,id);
+    }
     static synchronized boolean retry(Context ctx,String id) {
         JSONObject j=get(id);
         if (j==null||j.optString("url").equals("local:whatsapp")||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;

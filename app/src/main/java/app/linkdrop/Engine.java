@@ -113,9 +113,11 @@ final class Engine {
         try { LookupWorker.warm(ctx,home); } catch (IOException ignored) { /* CLI fallback */ }
     }
     private static final java.util.concurrent.Semaphore requests=new java.util.concurrent.Semaphore(2,true);
+    private static final java.util.concurrent.Semaphore downloads=new java.util.concurrent.Semaphore(5,true);
+    private static final java.util.concurrent.Semaphore audioProcessing=new java.util.concurrent.Semaphore(2,true);
     private static long lastStart;
-    private static void enter(Task task)throws Exception{
-        while(!requests.tryAcquire(250,java.util.concurrent.TimeUnit.MILLISECONDS))task.check();
+    private static void enter(Task task,java.util.concurrent.Semaphore gate)throws Exception{
+        acquire(task,gate);
         try{
             task.check();
             synchronized(Engine.class){
@@ -123,10 +125,14 @@ final class Engine {
                 if(wait>0)Thread.sleep(wait);
                 task.check();lastStart=android.os.SystemClock.elapsedRealtime();
             }
-        }catch(Exception ex){requests.release();throw ex;}
+        }catch(Exception ex){gate.release();throw ex;}
+    }
+    private static void acquire(Task task,java.util.concurrent.Semaphore gate)throws InterruptedException{
+        while(!gate.tryAcquire(250,java.util.concurrent.TimeUnit.MILLISECONDS))task.check();
+        try{task.check();}catch(InterruptedException e){gate.release();throw e;}
     }
     static String lookup(Context ctx,Task task,List<String> args)throws Exception {
-        enter(task);
+        enter(task,requests);
         try{return lookupRaw(ctx,task,args);}finally{requests.release();}
     }
     private static String lookupRaw(Context ctx,Task task,List<String> args)throws Exception {
@@ -154,8 +160,8 @@ final class Engine {
     }
 
     static String run(Context ctx, Task task, List<String> args, Line progress) throws Exception {
-        enter(task);
-        try{return runRaw(ctx,task,args,progress);}finally{requests.release();}
+        enter(task,downloads);
+        try{return runRaw(ctx,task,args,progress);}finally{downloads.release();}
     }
     private static String runRaw(Context ctx, Task task, List<String> args, Line progress) throws Exception {
         task.check();
@@ -199,7 +205,7 @@ final class Engine {
         }catch(IOException e){remove(target);throw e;}return target;
     }
     static String gallery(Context ctx,Task task,String url)throws Exception{
-        enter(task);
+        enter(task,requests);
         try{
             File home=setup(ctx),runtime=galleryHome(ctx,home);task.check();
             List<String> args=new ArrayList<>(Arrays.asList(ctx.getApplicationInfo().nativeLibraryDir+"/libpython.so","-m","gallery_dl","--config-ignore","--dump-json","--retries","0","-o","extractor.twitter.ratelimit=abort","-o","extractor.twitter.retries-api=0","-o","extractor.twitter.quoted=false","-o","extractor.twitter.retweets=false","--",url));
@@ -228,6 +234,9 @@ final class Engine {
         return file.getName().substring(file.getName().lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
     }
     private static File audioTool(Context ctx,Task task,List<String> options,File output)throws Exception {
+        acquire(task,audioProcessing);try{return audioToolRaw(ctx,task,options,output);}finally{audioProcessing.release();}
+    }
+    private static File audioToolRaw(Context ctx,Task task,List<String> options,File output)throws Exception {
         File home=setup(ctx);task.check();
         List<String> args=new ArrayList<>(Arrays.asList(ctx.getApplicationInfo().nativeLibraryDir+"/libffmpeg.so","-nostdin","-y","-v","error"));
         args.addAll(options);args.add(output.getPath());
@@ -279,6 +288,9 @@ final class Engine {
         }finally{temp.delete();}
     }
     private static File tagMp4(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
+        acquire(task,audioProcessing);try{return tagMp4Raw(ctx,task,file,artwork,track);}finally{audioProcessing.release();}
+    }
+    private static File tagMp4Raw(Context ctx,Task task,File file,File artwork,JSONObject track)throws Exception{
         File home=setup(ctx);task.check();
         File output=File.createTempFile("tagged-","."+extension(file),file.getParentFile());
         File wheel=mutagenWheel(ctx,home);
