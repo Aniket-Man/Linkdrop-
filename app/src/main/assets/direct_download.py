@@ -317,7 +317,7 @@ def main():
                                   args["connections"], args.get("media_size",0), args.get("headers"),
                                   media=True, yt_dlp=args.get("yt_dlp",""), reason=reason)
                 if not done:
-                    send({"done": True, "unsupported": True, reason": reason[0] if reason else "aria2 unavailable"})
+                    send({"done": True, "unsupported": True, "reason": reason[0] if reason else "aria2 unavailable"})
                     return
                 output, size, _ = done
                 os.replace(output, folder / "data.part")
