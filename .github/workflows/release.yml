@@ -47,6 +47,13 @@ jobs:
           for test in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest PipelineTest TurboPolicyTest DirectFilePolicyTest StreamBudgetTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$test; done
           for f in app/src/main/assets/{app,status,social}.js; do node --check "$f"; done
           python3 -m py_compile tools/build.py tools/update_manifest.py app/src/main/assets/lookup_worker.py app/src/main/assets/tag_mp4.py app/src/main/assets/read_lyrics.py
+
+      - name: Exact media format routing fixtures
+        run: |
+          mkdir -p "$RUNNER_TEMP/media-policy"
+          curl --fail --silent --show-error --location --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/media-policy/json.jar"
+          javac -cp "$RUNNER_TEMP/media-policy/json.jar" -d "$RUNNER_TEMP/media-policy" app/src/main/java/app/linkdrop/{DirectFilePolicy,TurboPolicy,MediaFormatPolicy}.java tests/MediaFormatPolicyTest.java
+          java -cp "$RUNNER_TEMP/media-policy:$RUNNER_TEMP/media-policy/json.jar" app.linkdrop.MediaFormatPolicyTest
       - name: Social extractor parser regression
         run: |
           set -euo pipefail

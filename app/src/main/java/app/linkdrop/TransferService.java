@@ -296,7 +296,7 @@ public class TransferService extends Service {
                 });
             }
             for(int i=0;i<2;i++){parent.check();done.take().get();}
-            parent.check();return files;
+            parent.check();stats.sample("combined streams",total,total,0,0,SystemClock.elapsedRealtime());return files;
         }catch(ExecutionException e){
             Throwable cause=e.getCause();if(cause instanceof Exception)throw (Exception)cause;throw new IOException("Parallel stream worker failed.",cause);
         }finally{
