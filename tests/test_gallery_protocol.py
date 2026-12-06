@@ -1,7 +1,8 @@
 """Verify the bundled extractor's actual protocol, not just UI mocks."""
-import ast, pathlib, zipfile
-root=pathlib.Path(__file__).resolve().parents[1]
-apk=root/"build/Linkdrop-1.4.1-arm64.apk"
+import ast, pathlib, sys, zipfile
+if len(sys.argv)!=2:
+    raise SystemExit("Usage: test_gallery_protocol.py APK_PATH")
+apk=pathlib.Path(sys.argv[1])
 import io
 with zipfile.ZipFile(apk) as z:
     with zipfile.ZipFile(io.BytesIO(z.read("assets/gallery-runtime.zip"))) as runtime:
