@@ -1,8 +1,7 @@
-name: Build and publish LinkDrop 2.1.0
+name: Build and publish LinkDrop 2.1.1
 on:
   push:
-    branches: [main]
-    paths: [app/src/main/AndroidManifest.xml]
+    branches: [release/v2.1.1]
   workflow_dispatch:
     inputs:
       channel:
@@ -18,11 +17,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: linkdrop-release-v2.1.0
+  group: linkdrop-release-v2.1.1
   cancel-in-progress: false
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && !inputs.publish)
+    if: github.ref == 'refs/heads/release/v2.1.1' || (github.event_name == 'workflow_dispatch' && !inputs.publish)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -73,7 +72,7 @@ jobs:
       - name: Upload UI test screenshots
         uses: actions/upload-artifact@v4
         with:
-          name: Linkdrop-2.1.0-ui-preview
+          name: Linkdrop-2.1.1-ui-preview
           path: build/ui-preview/
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
@@ -95,7 +94,7 @@ jobs:
           unzip -q "$RUNNER_TEMP/ndk-r30.zip" -d "$RUNNER_TEMP"
           tools/build_aria2_lab.sh "$RUNNER_TEMP/android-ndk-r30" "$RUNNER_TEMP/aria-candidate"
           mkdir -p build
-          tar -czf build/Linkdrop-2.1.0-aria2-source.tar.gz -C "$RUNNER_TEMP/aria-candidate" \
+          tar -czf build/Linkdrop-2.1.1-aria2-source.tar.gz -C "$RUNNER_TEMP/aria-candidate" \
             aria2-1.37.0.tar.xz COPYING LICENSE.OpenSSL AUTHORS SHA256SUMS \
             -C "$GITHUB_WORKSPACE" tools/build_aria2_lab.sh
       - name: Build signed arm64 APK
@@ -118,13 +117,13 @@ jobs:
             fi
             echo '::warning::Testing key only; do not distribute as an update.'
           fi
-          python3 tools/build.py --abi arm64-v8a --aria2-candidate "$RUNNER_TEMP/aria-candidate" --output build/Linkdrop-2.1.0-arm64.apk
-          sha256sum build/Linkdrop-2.1.0-arm64.apk > build/Linkdrop-2.1.0-arm64.apk.sha256
+          python3 tools/build.py --abi arm64-v8a --aria2-candidate "$RUNNER_TEMP/aria-candidate" --output build/Linkdrop-2.1.1-arm64.apk
+          sha256sum build/Linkdrop-2.1.1-arm64.apk > build/Linkdrop-2.1.1-arm64.apk.sha256
       - name: Enforce stable APK runtime contents
         run: |
-          python3 -c 'import zipfile,io; z=zipfile.ZipFile("build/Linkdrop-2.1.0-arm64.apk"); assert "lib/arm64-v8a/libaria2c.so" in z.namelist() and "assets/licenses/aria2/COPYING" in z.namelist(); r=zipfile.ZipFile(io.BytesIO(z.read("assets/gallery-runtime.zip"))); assert all(n in r.namelist() for n in ("ytmusicapi/__init__.py","rapidfuzz/__init__.py","gallery_dl/__main__.py"))'
+          python3 -c 'import zipfile,io; z=zipfile.ZipFile("build/Linkdrop-2.1.1-arm64.apk"); assert "lib/arm64-v8a/libaria2c.so" in z.namelist() and "assets/licenses/aria2/COPYING" in z.namelist(); r=zipfile.ZipFile(io.BytesIO(z.read("assets/gallery-runtime.zip"))); assert all(n in r.namelist() for n in ("ytmusicapi/__init__.py","rapidfuzz/__init__.py","gallery_dl/__main__.py"))'
       - name: Verify bundled gallery-dl protocol
-        run: python3 tests/test_gallery_protocol.py build/Linkdrop-2.1.0-arm64.apk
+        run: python3 tests/test_gallery_protocol.py build/Linkdrop-2.1.1-arm64.apk
       - name: Verify M4A artwork and unchanged audio
         run: |
           set -euo pipefail
@@ -134,32 +133,32 @@ jobs:
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Linkdrop-2.1.0-arm64
+          name: Linkdrop-2.1.1-arm64
           path: |
-            build/Linkdrop-2.1.0-arm64.apk
-            build/Linkdrop-2.1.0-arm64.apk.sha256
-            build/Linkdrop-2.1.0-aria2-source.tar.gz
+            build/Linkdrop-2.1.1-arm64.apk
+            build/Linkdrop-2.1.1-arm64.apk.sha256
+            build/Linkdrop-2.1.1-aria2-source.tar.gz
       - name: Generate update manifest
         if: github.event_name == 'push' || inputs.publish
-        run: python3 tools/update_manifest.py build/Linkdrop-2.1.0-arm64.apk build/update.json
-      - name: Verify update compatibility with v2.0.0
+        run: python3 tools/update_manifest.py build/Linkdrop-2.1.1-arm64.apk build/update.json
+      - name: Verify update compatibility with v2.1.0
         if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release download v2.0.0 --pattern update.json --output "$RUNNER_TEMP/previous-update.json"
-          python3 -c 'import json,sys; old=json.load(open(sys.argv[1])); new=json.load(open(sys.argv[2])); assert old["certificateSha256"]==new["certificateSha256"],"Signing certificate changed"; assert old["packageName"]==new["packageName"]=="app.linkdrop"; assert old["versionCode"]==22 and new["versionCode"]==23 and new["versionName"]=="2.1.0"; assert new["abi"]==old["abi"]=="arm64-v8a"; print("Update compatibility verified: same signing certificate and package, higher versionCode")' "$RUNNER_TEMP/previous-update.json" build/update.json
+          gh release download v2.1.0 --pattern update.json --output "$RUNNER_TEMP/previous-update.json"
+          python3 -c 'import json,sys; old=json.load(open(sys.argv[1])); new=json.load(open(sys.argv[2])); assert old["certificateSha256"]==new["certificateSha256"],"Signing certificate changed"; assert old["packageName"]==new["packageName"]=="app.linkdrop"; assert old["versionCode"]==23 and new["versionCode"]==24 and new["versionName"]=="2.1.1"; assert new["abi"]==old["abi"]=="arm64-v8a"; print("Update compatibility verified: same signing certificate and package, higher versionCode")' "$RUNNER_TEMP/previous-update.json" build/update.json
       - name: Upload verified update manifest
         if: github.event_name == 'push' || inputs.publish
         uses: actions/upload-artifact@v4
         with:
-          name: Linkdrop-2.1.0-update
+          name: Linkdrop-2.1.1-update
           path: build/update.json
           if-no-files-found: error
   publish:
     needs: build
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    if: github.ref == 'refs/heads/release/v2.1.1' && (github.event_name == 'push' || inputs.publish)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -167,28 +166,28 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: Linkdrop-2.1.0-arm64
+          name: Linkdrop-2.1.1-arm64
           path: build
       - uses: actions/download-artifact@v4
         with:
-          name: Linkdrop-2.1.0-update
+          name: Linkdrop-2.1.1-update
           path: build
       - name: Verify downloaded artifacts
         run: |
           set -euo pipefail
-          sha256sum -c build/Linkdrop-2.1.0-arm64.apk.sha256
-          python3 -c 'import json,hashlib,pathlib; m=json.load(open("build/update.json")); p=pathlib.Path("build/Linkdrop-2.1.0-arm64.apk"); assert m["sha256"]==hashlib.sha256(p.read_bytes()).hexdigest() and m["versionName"]=="2.1.0" and m["versionCode"]==23'
+          sha256sum -c build/Linkdrop-2.1.1-arm64.apk.sha256
+          python3 -c 'import json,hashlib,pathlib; m=json.load(open("build/update.json")); p=pathlib.Path("build/Linkdrop-2.1.1-arm64.apk"); assert m["sha256"]==hashlib.sha256(p.read_bytes()).hexdigest() and m["versionName"]=="2.1.1" and m["versionCode"]==24'
       - name: Publish GitHub release
         if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          notes=$(printf '%s\n' '- Direct file links, bulk imports and large music collections' '- Adaptive Turbo for compatible ranges, with LinkDrop HTTP and yt-dlp compatibility' '- File verification, pause and resume, priority, speed limits and Wi-Fi-only file transfers' '- Scheduled file transfers and completion notifications')
-          if gh release view v2.1.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Release exists; leaving it unchanged."; exit 0; fi
+          notes=$(printf '%s\n' '- Parallel transfers of eligible, exact selected video and audio streams, merged with FFmpeg stream copy.' '- Adaptive shared connection budget: up to eight fragment workers or compatible HTTP ranges on suitable networks.' '- Removed the previous 32 MiB media eligibility threshold; small files retain conservative single-connection routing.' '- Engine and active-range indicators, smoothed throughput and ETA, and safe compatible fallback.' '- Existing universal downloads, music catalogue, playlist and metadata features retained.' '- Automated routing, range, Android build and native preview checks passed. Real-world speed gains and live Android transfers have not been independently benchmarked; performance depends on the source and network.')
+          if gh release view v2.1.1 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Release exists; leaving it unchanged."; exit 0; fi
           flags=()
           if [[ "${{ github.event_name }}" != 'push' && "${{ inputs.channel }}" == 'beta' ]]; then flags+=(--prerelease); else flags+=(--latest); fi
-          gh release create v2.1.0 --repo "$GITHUB_REPOSITORY" build/Linkdrop-2.1.0-arm64.apk build/Linkdrop-2.1.0-arm64.apk.sha256 build/update.json build/Linkdrop-2.1.0-aria2-source.tar.gz --target "$GITHUB_SHA" --title 'LinkDrop 2.1.0' --notes "$notes" "${flags[@]}"
+          gh release create v2.1.1 --repo "$GITHUB_REPOSITORY" build/Linkdrop-2.1.1-arm64.apk build/Linkdrop-2.1.1-arm64.apk.sha256 build/update.json build/Linkdrop-2.1.1-aria2-source.tar.gz --target "$GITHUB_SHA" --title 'LinkDrop 2.1.1' --notes "$notes" "${flags[@]}"
 
       - name: Verify public stable update endpoints
         if: github.event_name == 'push' || inputs.publish && inputs.channel == 'stable'
@@ -197,7 +196,7 @@ jobs:
           for attempt in 1 2 3 4 5; do
             if curl --fail --silent --show-error --location --max-time 30 -H 'Cache-Control: no-cache' -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/Aniket-Man/Linkdrop-/releases/latest?check=$GITHUB_RUN_ID-$attempt" -o "$RUNNER_TEMP/public-release.json" &&
                curl --fail --silent --show-error --location --max-time 30 -H 'Cache-Control: no-cache' "https://github.com/Aniket-Man/Linkdrop-/releases/latest/download/update.json" -o "$RUNNER_TEMP/public-update.json" &&
-               python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); m=json.load(open(sys.argv[2])); local=json.load(open(sys.argv[3])); assert r["tag_name"]=="v2.1.0" and not r["prerelease"] and not r["draft"]; assert m==local; assert m["apkUrl"] in [a["browser_download_url"] for a in r["assets"]]; print("Unauthenticated stable release and manifest verified")' "$RUNNER_TEMP/public-release.json" "$RUNNER_TEMP/public-update.json" build/update.json; then exit 0; fi
+               python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); m=json.load(open(sys.argv[2])); local=json.load(open(sys.argv[3])); assert r["tag_name"]=="v2.1.1" and not r["prerelease"] and not r["draft"]; assert m==local; assert m["apkUrl"] in [a["browser_download_url"] for a in r["assets"]]; print("Unauthenticated stable release and manifest verified")' "$RUNNER_TEMP/public-release.json" "$RUNNER_TEMP/public-update.json" build/update.json; then exit 0; fi
             sleep 5
           done
           echo "::error::Release published but unauthenticated update discovery did not verify"

@@ -35,3 +35,7 @@ Exact selected direct video and audio streams can download independently in para
 Follow-up: fair-share allocation, fallback progress resets, one-second throughput smoothing, 12 MiB native range fixture, half-second reporting separate from five-second adaptation windows. One audio connection is reserved within the split lease.
 
 Exact media format policy is independently fixture-tested. The performance branch has a separate native preview CI job producing a local-test-key APK and corresponding aria2 source package, never a GitHub release. It cannot be installed as an update over the production-signed app.
+
+## v2.1.1 publication
+
+Based on the Turbo stream performance candidate at e9d54fe32c8acffb7450b3dccec7d0a3b8cc376e. Development workflow 47674228563 passed the Java/Python/UI checks, exact media routing fixtures, Android compilation and separate native ARM64 preview build. Published release build must independently pass all checks, use the existing production certificate, increment version code 23 to 24 and verify public update discovery. Physical-device throughput and live service compatibility remain unverified. Publication is requested by the repository owner; main remains unchanged while this release is built from its dedicated branch.
