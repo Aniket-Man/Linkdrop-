@@ -16,8 +16,8 @@ jobs:
       - name: Unit and syntax checks
         run: |
           mkdir -p /tmp/linkdrop-tests
-          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest}.java
-          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
+          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest}.java
+          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
           python3 tests/test_lookup_worker.py
           python3 tests/test_no_cooldown.py
           python3 tests/test_parallel_fallback.py

@@ -216,19 +216,19 @@ public class MainActivity extends Activity {
         try {
             if(media==null||!(group.equals("audio")||group.equals("video")))return;
             JSONObject option=media.getJSONArray(group).getJSONObject(index);
-            JSONObject extras=new JSONObject(extrasJson);
+            JSONObject extras=new JSONObject(extrasJson);int added=0,requested=1;
             if("batch".equals(option.optString("mode"))){
                 JSONArray all=media.getJSONArray("audio");
                 List<JSONObject> batch=new ArrayList<>();
                 for(int i=0;i<all.length();i++){JSONObject o=all.getJSONObject(i);if("music".equals(o.optString("mode")))batch.add(musicOption(o,quality,extras));}
-                Transfers.addBatch(this,media,batch);
+                requested=batch.size();added=Transfers.addBatch(this,media,batch);
             } else {
                 JSONObject chosen="music".equals(option.optString("mode"))?musicOption(option,quality,extras):new JSONObject(option.toString());
                 if(SocialUrl.supported(media.optString("url"))){chosen.put("platform",SocialUrl.platform(media.optString("url")));chosen.put("caption",extras.optBoolean("socialCaption")?media.optString("description"):"");}
-                Transfers.add(this,media,chosen);
+                added=Transfers.addBatch(this,media,java.util.Collections.singletonList(chosen));
             }
             startTransfers(null);
-            js("enqueued()");
+            js("enqueued("+added+","+(requested-added)+")");
             if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED &&
                 !getPreferences(0).getBoolean("askedNotifications",false)) {
                 getPreferences(0).edit().putBoolean("askedNotifications",true).apply();

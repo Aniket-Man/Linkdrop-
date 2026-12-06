@@ -34,7 +34,11 @@ final class Transfers {
                 if (!completed) j.remove("uri");
             }
         }
-        Engine.remove(new File(ctx.getCacheDir(),"jobs"));
+        File jobs=new File(ctx.getCacheDir(),"jobs");File[] dirs=jobs.listFiles();
+        if(dirs!=null)for(File dir:dirs){
+            JSONObject j=get(dir.getName());String state=j==null?"":j.optString("state");
+            if(!("queued".equals(state)||("failed".equals(state)&&j.optString("message").contains("(LD-NETWORK)")))||!ResumeFiles.retain(dir))Engine.remove(dir);
+        }
         save(ctx);
     }
     private static void put(JSONObject j,String key,Object val) {
@@ -47,27 +51,35 @@ final class Transfers {
         return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):option.optString("itemTitle",media.getString("title")),
             "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):option.optString("itemThumbnail",media.optString("thumbnail")));
     }
-    private static JSONObject duplicate(JSONObject candidate){
+    private static boolean readable(Context ctx,JSONObject row){
+        String raw=row.optString("uri");if(raw.isEmpty())return false;
+        Uri uri=Uri.parse(raw);if(!"content".equals(uri.getScheme()))return false;
+        try(android.os.ParcelFileDescriptor fd=ctx.getContentResolver().openFileDescriptor(uri,"r")){
+            return fd!=null&&fd.getStatSize()>0;
+        }catch(Exception ex){return false;}
+    }
+    private static JSONObject duplicate(Context ctx,JSONObject candidate){
         JSONObject option=candidate.optJSONObject("option");if(option==null)return null;
         JSONObject track=option.optJSONObject("track");
         String source=track==null?candidate.optString("url"):track.optString("trackUrl",candidate.optString("url"));
         for(int i=0;i<rows.length();i++){
-            JSONObject row=rows.optJSONObject(i);if(!"active".equals(row.optString("state"))&&!"queued".equals(row.optString("state")))continue;
+            JSONObject row=rows.optJSONObject(i);if(row==null)continue;String state=row.optString("state");
+            if(!"active".equals(state)&&!"queued".equals(state)&&!"done".equals(state))continue;
             JSONObject existing=row.optJSONObject("option");if(existing==null)continue;JSONObject existingTrack=existing.optJSONObject("track");
             String other=existingTrack==null?row.optString("url"):existingTrack.optString("trackUrl",row.optString("url"));
-            if(source.equals(other)&&candidate.optString("title").equals(row.optString("title"))&&option.optString("mode").equals(existing.optString("mode"))&&option.optString("quality").equals(existing.optString("quality"))&&option.optString("selector").equals(existing.optString("selector"))&&option.optString("label").equals(existing.optString("label")))return row;
+            if(!source.isEmpty()&&source.equals(other)&&candidate.optString("title").equals(row.optString("title"))&&option.optString("mode").equals(existing.optString("mode"))&&option.optString("quality").equals(existing.optString("quality"))&&option.optString("selector").equals(existing.optString("selector"))&&option.optString("label").equals(existing.optString("label"))&&option.optString("extras").equals(existing.optString("extras"))&&option.optString("caption").equals(existing.optString("caption"))&&(!"done".equals(state)||readable(ctx,row)&&!row.optString("message").contains("Requested conversion unavailable")))return row;
         }return null;
     }
     static synchronized JSONObject add(Context ctx,JSONObject media,JSONObject option) throws JSONException {
-        init(ctx);JSONObject job=newJob(media,option);JSONObject existing=duplicate(job);if(existing!=null)return existing;rows.put(job);save(ctx);return job;
+        init(ctx);JSONObject job=newJob(media,option);JSONObject existing=duplicate(ctx,job);if(existing!=null)return existing;rows.put(job);save(ctx);return job;
     }
-    static synchronized void addBatch(Context ctx,JSONObject media,java.util.List<JSONObject> options)throws JSONException {
+    static synchronized int addBatch(Context ctx,JSONObject media,java.util.List<JSONObject> options)throws JSONException {
         init(ctx);
         // Validate the whole batch before mutating the queue, then persist once.
         java.util.ArrayList<JSONObject> prepared=new java.util.ArrayList<>();
         for(JSONObject option:options)prepared.add(newJob(media,option));
-        for(JSONObject job:prepared)if(duplicate(job)==null)rows.put(job);
-        save(ctx);
+        int added=0;for(JSONObject job:prepared)if(duplicate(ctx,job)==null){rows.put(job);added++;}
+        save(ctx);return added;
     }
     static synchronized JSONObject get(String id) {
         for (int i=0;i<rows.length();i++) {JSONObject j=rows.optJSONObject(i); if(j.optString("id").equals(id)) return j;}

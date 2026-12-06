@@ -256,9 +256,10 @@ function drawJob(){
 $('closeJob').onclick=closeJob;$('jobOverlay').onclick=e=>{if(e.target===$('jobOverlay'))closeJob();};
 function repairFinished(){const b=document.querySelector('.repair-lyrics');if(b){b.disabled=false;b.textContent='Repair lyrics';}}
 function patchDetail(root,p){const track=root.querySelector('.current .track');if(track){const known=Number.isFinite(p.percent)&&p.percent>=0;track.classList.toggle('indeterminate',!known);track.firstChild.style.width=known?p.percent+'%':'';const label=root.querySelector('.detail-percent');if(label)label.textContent=known?p.percent+'%':'';}const values=root.querySelectorAll('.detail-metrics strong');[p.speed,p.downloaded,p.eta].forEach((v,i)=>{if(values[i])values[i].textContent=v||'—';});}
-function enqueued(){const keep=playlistEnqueue;clearTimeout(enqueueTimeout);enqueueLocked=false;playlistEnqueue=false;
- if(keep&&data){renderFormats();refreshJobs();notice('Track added to downloads.');return;}
- $('link').value='';reset();page('capture');notice('Download added. Paste another link anytime.');$('download').disabled=false;}
+function enqueued(added=1,skipped=0){const keep=playlistEnqueue;clearTimeout(enqueueTimeout);enqueueLocked=false;playlistEnqueue=false;
+ const result=skipped?added+' added · '+skipped+' already saved or queued':added+' added to downloads';
+ if(keep&&data){renderFormats();refreshJobs();notice(result);return;}
+ $('link').value='';reset();page('capture');notice(result);$('download').disabled=false;}
 function help(open){$('overlay').hidden=!open;if(open){$('close').focus();}else{$('help').focus();}}
 function goBack(){if(window.statusBackHandler&&statusBackHandler())return true;if(!$('cancelDialog').hidden){dismissCancel();return true;}if(!$('jobOverlay').hidden){closeJob();return true;}if(!$('qualityOverlay').hidden){closeQuality();return true;}if(!$('updatePrompt').hidden){dismissUpdatePrompt();return true;}if(!$('overlay').hidden){help(false);return true;}if(tab==='library'||tab==='updates'||tab==='explore'){page('capture');return true;}if(view!=='home'){reset();return true;}return false;}
 $('navExplore').onclick=()=>page('explore');$('navLink').onclick=()=>page('capture');$('navLib').onclick=$('all').onclick=()=>page('library');

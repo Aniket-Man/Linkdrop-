@@ -68,7 +68,7 @@ public class TransferService extends Service {
             }catch(Exception ignored){}
         }
         Engine.Task t=active.get(id);
-        if(t==null){Transfers.state(this,id,"canceled","Download canceled.");return;}
+        if(t==null){Transfers.state(this,id,"canceled","Download canceled.");Engine.remove(new File(new File(getCacheDir(),"jobs"),id));return;}
         Transfers.state(this,id,"canceling","Stopping download and removing unfinished files…");
         t.cancel();
     }
@@ -127,7 +127,7 @@ public class TransferService extends Service {
     private void runJob(JSONObject j,Engine.Task operation) {
         String id=j.optString("id"),title=j.optString("title");
         File folder=new File(new File(getCacheDir(),"jobs"),id);
-        Uri pending=null; String warning=""; boolean originalFallback=false;
+        Uri pending=null; String warning=""; boolean originalFallback=false;boolean keepPartial=false;
         final DownloadStats stats=new DownloadStats(SystemClock.elapsedRealtime());
         Future<File> coverFuture=null; File savedCover=null; JSONObject lyrics=null; JSONObject extras=null; JSONObject report=new JSONObject();
         try {
@@ -189,7 +189,10 @@ public class TransferService extends Service {
                     update(id,title,split?"Merging video and audio":"Finishing media",-1,true);
                 }
             };
-            String fresh=music?null:Engine.freshInfo(source);
+            boolean resumable=!social&&!music&&ResumeFiles.eligible(source,o.optString("selector"),o.optString("mode"));
+            boolean resuming=resumable&&ResumeFiles.prepare(folder,source,o.optString("selector"));
+            if(resumable)args.add("--continue");
+            String fresh=music||resuming?null:Engine.freshInfo(source);
             boolean completed=social;
             if(!social&&fresh!=null){
                 File info=new File(folder,"lookup.json");
@@ -338,6 +341,7 @@ public class TransferService extends Service {
                     if(failedOption!=null&&"music".equals(failedOption.optString("mode"))&&(reason.contains("(LD-UNAVAILABLE)")||reason.contains("(LD-FORMAT)"))){
                         Music.forgetMatch(this,failedOption.optJSONObject("track"));
                     }
+                    keepPartial=stopping||reason.contains("(LD-NETWORK)");
                     Transfers.state(this,id,stopping?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":reason);
                     // A real server rate limit is not a reason to hammer the rest of a batch.
                     // No timer or automatic retry; the user can explicitly retry later.
@@ -352,7 +356,7 @@ public class TransferService extends Service {
                 Transfers.uri(this,id,null);
             }
             if(coverFuture!=null&&!coverFuture.isDone())coverFuture.cancel(true);
-            Engine.remove(folder);
+            if(!keepPartial||!ResumeFiles.retain(folder))Engine.remove(folder);
         }
     }
     private void saveAsset(String name,String mime,byte[] bytes)throws IOException{
