@@ -286,7 +286,7 @@ final class Engine {
             }finally{info.delete();}
         }
         task.check();
-        if(!file.isFile()||file.length()!=total)throw new IOException("Selected stream length did not match its declared size.");
+        if(!file.isFile()||file.length()<=0||(total>0&&file.length()!=total))throw new IOException("Selected stream length did not match its declared size.");
         return file;
     }
     static File mergeExactStreams(Context ctx,Task task,File video,File audio,File output)throws Exception{

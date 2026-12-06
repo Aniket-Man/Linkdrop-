@@ -76,6 +76,30 @@ class HybridTest(unittest.TestCase):
             return worker.transfer("http://files.example.org/archive.bin", Path(self.folder.name),
                                    ssl.create_default_context(), lambda _: None, expected, 0, ENGINE, 2)
 
+    def test_keepalive_reuses_exact_origin(self):
+        class PersistentOrigin(Origin):
+            protocol_version = "HTTP/1.1"
+        server=ThreadingHTTPServer(("127.0.0.1",0),PersistentOrigin)
+        server.requests=[];server.mode="ranges";server.size=SIZE
+        thread=Thread(target=server.serve_forever,daemon=True,kwargs={"poll_interval":.02});thread.start()
+        opens=[]
+        def pinned(host, _port):
+            opens.append(host)
+            return socket.create_connection(server.server_address,timeout=4)
+        gateway=worker.RangeGateway("http://files.example.org/archive.bin",'"v1"',SIZE,
+            {"Connection":"keep-alive"},ssl.create_default_context(),2)
+        try:
+            with patch.object(worker,"pinned_socket",side_effect=pinned):
+                for start,end in ((0,127),(128,255)):
+                    conn,response,final=gateway.open_range(start,end)
+                    self.assertEqual(response.status,206)
+                    self.assertEqual(len(response.read()),128)
+                    self.assertFalse(response.will_close)
+                    gateway.recycle(conn)
+            self.assertEqual(len(opens),1)
+        finally:
+            gateway.close_pool();gateway.server_close();server.shutdown();server.server_close()
+
     def test_adaptive_ranges_respect_grant(self):
         admission = worker.RangeAdmission(4)
         admission.active = 2

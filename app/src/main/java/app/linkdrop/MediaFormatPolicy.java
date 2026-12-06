@@ -38,7 +38,7 @@ final class MediaFormatPolicy {
     }
 
     /** Only the exact selected video and audio representations may be transferred in parallel.
-     * Return null for unsupported selectors, unknown sizes, or incompatible containers. */
+     * Unknown exact sizes are verified by the range probe or native download; incompatible formats remain native. */
     static JSONObject[] splitMediaFormats(String raw,String selector,String outputExt){
         if(raw==null||!selector.matches("[0-9]{1,6}\\+[0-9]{1,6}")||!Arrays.asList("mp4","webm","mkv").contains(outputExt))return null;
         try{
@@ -54,11 +54,11 @@ final class MediaFormatPolicy {
             if(!Arrays.asList("mp4","webm").contains(ve)||!Arrays.asList("m4a","webm").contains(ae))return null;
             if(!"mkv".equals(outputExt)&&!("mp4".equals(outputExt)&&"mp4".equals(ve)&&"m4a".equals(ae))&&!("webm".equals(outputExt)&&"webm".equals(ve)&&"webm".equals(ae)))return null;
             // Native audio need not satisfy aria2 direct HTTP eligibility.
-            if(v.optBoolean("has_drm")||a.optBoolean("has_drm")||v.optLong("filesize")<=0||a.optLong("filesize")<=0)return null;
+            if(v.optBoolean("has_drm")||a.optBoolean("has_drm"))return null;
             JSONObject info=new JSONObject(raw);if(info.optBoolean("has_drm")||info.optBoolean("is_live"))return null;
-            JSONObject video=ariaMediaFormat(raw,ids[0],ve);
+            JSONObject video=ariaMediaFormat(raw,ids[0],ve,true);
             if(video==null)return null;
-            JSONObject audio=new JSONObject().put("selector",ids[1]).put("ext",ae).put("media_size",a.getLong("filesize"));
+            JSONObject audio=new JSONObject().put("selector",ids[1]).put("ext",ae).put("media_size",Math.max(0,a.optLong("filesize")));
             video.put("selector",ids[0]);return new JSONObject[]{video,audio};
         }catch(Exception e){return null;}
     }

@@ -13,5 +13,6 @@ final class ConnectionBudget {
         if(id==null||id.isEmpty()||leases.containsKey(id)||requested<=0)return 0;
         int grant=Math.min(requested,available());if(grant>0)leases.put(id,grant);return grant;
     }
+    synchronized void shrink(String id,int remaining){Integer old=leases.get(id);if(old==null||remaining<0||remaining>old)return;if(remaining==0)leases.remove(id);else leases.put(id,remaining);}
     synchronized void release(String id){leases.remove(id);}
 }

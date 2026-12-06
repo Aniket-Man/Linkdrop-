@@ -25,6 +25,7 @@ public final class TurboPolicyTest {
     ConnectionBudget b=new ConnectionBudget();b.limit(5);
     check(b.acquire("a",4)==4&&b.acquire("b",4)==1&&b.used()==5,"shared budget");
     check(b.acquire("a",1)==0&&b.acquire("c",1)==0,"no duplicate or oversubscription");
+    b.shrink("a",3);check(b.used()==4,"release completed audio slot");b.shrink("a",4);check(b.used()==4,"cannot expand lease");
     b.limit(2);b.release("b");check(b.available()==0,"drain after reduction");
     b.release("a");check(b.acquire("c",4)==2,"new reduced budget");b.release("c");b.release("c");check(b.used()==0,"idempotent cleanup");
     System.out.println("Turbo policy and shared connection budget passed");

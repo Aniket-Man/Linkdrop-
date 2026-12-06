@@ -76,6 +76,9 @@ class RangeGateway(http.server.ThreadingHTTPServer):
         self.handled_bytes = 0
         self.failure = None
         self.clients = threading.BoundedSemaphore(maximum + 2)
+        self.idle = []
+        self.pool_limit = maximum
+        self.pool_closed = False
         super().__init__(("127.0.0.1", 0), GatewayRequest)
 
     def get_request(self):
@@ -98,6 +101,37 @@ class RangeGateway(http.server.ThreadingHTTPServer):
             super().process_request_thread(connection, address)
         finally:
             self.clients.release()
+
+    def open_range(self, start, end):
+        # Reuse only a fully consumed response from this exact pinned origin.
+        with self.lock:
+            connection = self.idle.pop() if self.idle else None
+        if connection is not None:
+            try:
+                parts, _, _ = endpoint(self.resource)
+                target = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+                connection.request("GET", target, headers={**self.headers,
+                    "Range": "bytes=%d-%d" % (start, end), "If-Range": self.etag})
+                response = connection.getresponse()
+                return connection, response, self.resource
+            except (OSError, http.client.HTTPException):
+                # Stale keep-alive sockets can fail before a response; one fresh connection is safe.
+                connection.close()
+        return request(self.resource, self.headers, self.tls, (self.hash, start, self.etag, end))
+
+    def recycle(self, connection):
+        with self.lock:
+            if not self.pool_closed and not self.failure and connection.sock is not None and len(self.idle) < self.pool_limit:
+                self.idle.append(connection)
+                return
+        connection.close()
+
+    def close_pool(self):
+        with self.lock:
+            self.pool_closed = True
+            idle, self.idle = self.idle, []
+        for connection in idle:
+            connection.close()
 
     def track(self, count):
         with self.lock:
@@ -162,9 +196,9 @@ class GatewayRequest(http.server.BaseHTTPRequestHandler):
             self.send_error(503)
             return
         connection = None
+        reusable = False
         try:
-            connection, response, final = request(self.server.resource, self.server.headers, self.server.tls,
-                                                  (self.server.hash, start, self.server.etag, end))
+            connection, response, final = self.server.open_range(start, end)
             if response.status in (401, 403, 407, 429, 451) or 500 <= response.status <= 599:
                 check_status(response.status)
             size = end - start + 1
@@ -184,6 +218,10 @@ class GatewayRequest(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(block)
                 self.server.track(len(block))
                 remaining -= len(block)
+            # Finish any chunked framing before returning this connection to the pool.
+            if response.read(1):
+                raise Failure("representation")
+            reusable = not response.will_close
         except Failure as error:
             self.server.fail(error)
         except ssl.SSLError:
@@ -195,7 +233,10 @@ class GatewayRequest(http.server.BaseHTTPRequestHandler):
             self.server.fail(Failure("network"))
         finally:
             if connection:
-                connection.close()
+                if reusable:
+                    self.server.recycle(connection)
+                else:
+                    connection.close()
             self.server.admission.leave()
 
 
@@ -245,7 +286,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         discard_acceleration(folder)
     record(checkpoint, identity)
     keep = False
-    gateway = RangeGateway(final, etag, total, headers, ssl_context, maximum)
+    gateway = RangeGateway(final, etag, total, {**headers, "Connection": "keep-alive"}, ssl_context, maximum)
     process = thread = None
     parent = os.getpid()
     libc = ctypes.CDLL(None)
@@ -317,6 +358,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         if thread:
             gateway.shutdown()
         gateway.server_close()
+        gateway.close_pool()
         (folder / "external-empty.cookies").unlink(missing_ok=True)
         if not keep:
             checkpoint.unlink(missing_ok=True)
