@@ -27,6 +27,8 @@ public class MainActivity extends Activity {
     private Engine.Task lookup;
     private Engine.Task catalogueTask;
     private int catalogueGeneration;
+    private int catalogueResultRequest=-1;
+    private JSONArray catalogueResults=new JSONArray();
     private final ExecutorService pool=Executors.newFixedThreadPool(3);
     private final ExecutorService playlistArtwork=Executors.newSingleThreadExecutor();
     private int generation;
@@ -137,19 +139,31 @@ public class MainActivity extends Activity {
         if(!ready)return;
         if(incoming!=null) {
             String value=incoming; incoming=null;
-            String url=Video.url(value);
+            String url=inputLink(value);
             js("incoming("+JSONObject.quote(url==null?"":url)+")");
         } else if(openedUpdates){js("openUpdates()");}else if(openedDownloads){js("page('library')");if(openedJob!=null){js("openJob("+JSONObject.quote(openedJob)+")");openedJob=null;}}
     }
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);accept(i);}
     @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putString("url",lookupUrl);b.putBoolean("downloads",openedDownloads);b.putBoolean("updates",openedUpdates);}
+    private static String inputLink(String text){
+        String mediaUrl=Video.url(text);
+        if(mediaUrl!=null)return mediaUrl;
+        java.net.URI direct=DirectDownload.sharedLink(text);
+        return direct==null?null:direct.toASCIIString();
+    }
     private void inspect(String input) {
         int seq=++generation;
         if(lookup!=null) lookup.cancel();
         lookup=new Engine.Task(); Engine.Task job=lookup;
         media=null; lookupUrl=Video.url(input);
         String url=lookupUrl;
-        if(url==null){js("lookupError('Enter a YouTube, Spotify, Instagram or X link.')");return;}
+        if(url==null){
+            java.net.URI direct=DirectDownload.link(input);
+            if(direct==null){js("lookupError('Enter a supported media link or a public HTTP(S) file link.')");return;}
+            lookupUrl=direct.toASCIIString();
+            js("showDirectFile("+JSONObject.quote(DirectDownload.name(direct))+","+JSONObject.quote(direct.getHost())+","+("http".equalsIgnoreCase(direct.getScheme()))+")");
+            return;
+        }
         JSONObject hit=cached(url);
         if(hit!=null){presentMedia(seq,url,hit,job);return;}
         if(!Music.isMusic(url)&&!SocialUrl.supported(url))js("previewThumbnail("+JSONObject.quote("https://i.ytimg.com/vi/"+url.substring(url.length()-11)+"/mqdefault.jpg")+")");
@@ -203,9 +217,12 @@ public class MainActivity extends Activity {
         });
     }
     private void startTransfers(String cancelId) {
-        Intent i=new Intent(this,TransferService.class);
-        if(cancelId!=null) i.setAction("cancel").putExtra("id",cancelId);
-        startForegroundService(i);
+        transferAction(cancelId==null?null:"cancel",cancelId);
+    }
+    private void transferAction(String action,String id){
+        Intent intent=new Intent(this,TransferService.class);
+        if(action!=null)intent.setAction(action).putExtra("id",id);
+        startForegroundService(intent);
     }
     private JSONObject musicOption(JSONObject option,String quality,JSONObject extras)throws JSONException {
         if(!AudioQuality.valid(quality))throw new IllegalArgumentException("Invalid audio quality");
@@ -301,18 +318,47 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void tab(String tab){runOnUiThread(()->{openedDownloads="library".equals(tab);openedUpdates="updates".equals(tab);});}
         @JavascriptInterface public void searchMusic(String query,String kind,int request){runOnUiThread(()->{
             if(query==null||query.trim().isEmpty()||query.length()>300||!MusicCatalogue.validKind(kind))return;
-            int seq=++catalogueGeneration;
+            int seq=++catalogueGeneration;catalogueResultRequest=-1;catalogueResults=new JSONArray();
             if(catalogueTask!=null)catalogueTask.cancel();
             Engine.Task job=new Engine.Task();catalogueTask=job;
             pool.submit(()->{
                 try{JSONArray items=MusicCatalogue.search(getApplicationContext(),job,query,kind);
-                    runOnUiThread(()->{if(seq==catalogueGeneration)js("musicSearchResults("+request+","+items+")");});
+                    runOnUiThread(()->{
+                        if(seq!=catalogueGeneration)return;
+                        catalogueResultRequest=request;catalogueResults=items;
+                        for(int start=0;start<items.length()||start==0;start+=40){
+                            JSONArray page=new JSONArray();int end=Math.min(start+40,items.length());
+                            for(int index=start;index<end;index++)page.put(items.opt(index));
+                            js("musicSearchPart("+request+","+page+","+(end==items.length())+")");
+                        }
+                    });
                 }catch(Exception ex){String reason=ex.getMessage()==null?"Music search unavailable.":ex.getMessage();
                     runOnUiThread(()->{if(seq==catalogueGeneration)js("musicSearchError("+request+","+JSONObject.quote(reason)+")");});
                 }
             });
         });}
-        @JavascriptInterface public void cancelMusicSearch(){runOnUiThread(()->{catalogueGeneration++;if(catalogueTask!=null)catalogueTask.cancel();});}
+        @JavascriptInterface public void cancelMusicSearch(){runOnUiThread(()->{catalogueGeneration++;catalogueResultRequest=-1;catalogueResults=new JSONArray();if(catalogueTask!=null)catalogueTask.cancel();});}
+        @JavascriptInterface public void downloadCatalogue(int request,String raw,String quality,String extrasRaw){runOnUiThread(()->{
+            try{
+                if(request!=catalogueResultRequest||raw==null||raw.length()>32L*catalogueResults.length()+2||extrasRaw==null||extrasRaw.length()>1000||!AudioQuality.valid(quality))throw new IllegalArgumentException();
+                JSONArray ids=new JSONArray(raw);JSONObject supplied=new JSONObject(extrasRaw),extras=new JSONObject();
+                for(String k:Arrays.asList("cover","lyrics","lrc","txt","jpg"))extras.put(k,supplied.optBoolean(k,false));
+                if(ids.length()<1||ids.length()>catalogueResults.length())throw new IllegalArgumentException();
+                Map<String,JSONObject> found=new HashMap<>();
+                for(int i=0;i<catalogueResults.length();i++){JSONObject hit=catalogueResults.optJSONObject(i);if(hit!=null&&Arrays.asList("song","video").contains(hit.optString("kind")))found.put(hit.optString("id"),hit);}
+                List<JSONObject> batch=new ArrayList<>();Set<String> unique=new HashSet<>();
+                for(int i=0;i<ids.length();i++){
+                    String id=ids.getString(i);if(!id.matches("[A-Za-z0-9_-]{11}")||!unique.add(id)||!found.containsKey(id))throw new IllegalArgumentException();
+                    JSONObject hit=found.get(id);String url="https://www.youtube.com/watch?v="+id;
+                    JSONObject track=Video.obj("title",hit.getString("title"),"artist",hit.getString("artist"),"duration",hit.optLong("duration"),"album",hit.optString("album"),"trackUrl",url,"artwork","");
+                    JSONObject option=Video.obj("mode","music","manualSource",url,"catalogueSource",url,"itemThumbnail","https://i.ytimg.com/vi/"+id+"/mqdefault.jpg","track",track,"detail",hit.optString("artist"),"ext","","bytes",0);
+                    batch.add(musicOption(option,quality,extras));
+                }
+                int added=Transfers.addBatch(MainActivity.this,Video.obj("url",batch.get(0).getString("catalogueSource"),"title","Explore Music"),batch);
+                if(added>0)startTransfers(null);
+                js("catalogueQueued("+added+","+(batch.size()-added)+")");
+            }catch(Exception ex){js("catalogueQueueError("+JSONObject.quote("Could not queue selected tracks. Refresh the collection and try again.")+")");}
+        });}
         @JavascriptInterface public void inspect(String value){runOnUiThread(()->MainActivity.this.inspect(value));}
         @JavascriptInterface public void clear(){runOnUiThread(()->{generation++;if(lookup!=null)lookup.cancel();media=null;lookupUrl=null;});}
         @JavascriptInterface public void paste(){runOnUiThread(()->{
@@ -320,10 +366,58 @@ public class MainActivity extends Activity {
             ClipData c=cb.getPrimaryClip();
             if(c!=null && c.getItemCount()>0) {
                 CharSequence t=c.getItemAt(0).getText();
-                String u=Video.url(t==null?null:t.toString());
+                String u=inputLink(t==null?null:t.toString());
                 if(u!=null){js("incoming("+JSONObject.quote(u)+")"); return;}
             }
-            message("Copy a supported media link first.");
+            message("Copy a media or direct file link first.");
+        });}
+        @JavascriptInterface public void downloadDirect(String checksum,int limit,boolean wifi,long when){runOnUiThread(()->{
+            java.net.URI uri=media==null?DirectDownload.link(lookupUrl):null;
+            if(uri==null){js("directQueueError('Check the direct link and try again.')");return;}
+            String hash=checksum==null?"":checksum.trim().toLowerCase(Locale.ROOT);
+            if(!hash.isEmpty()&&!hash.matches("[0-9a-f]{64}")){js("directQueueError('Enter a 64-character SHA-256 or leave it blank.')");return;}
+            if(limit!=0&&limit!=256&&limit!=1024&&limit!=4096){js("directQueueError('Choose a valid speed limit.')");return;}
+            try{
+                JSONObject option=Video.obj("mode","direct","label","Original file","sha256",hash,"limitKib",limit,"wifi",wifi,"notBefore",Math.max(0,when));
+                JSONObject entry=Video.obj("url",uri.toASCIIString(),"title",DirectDownload.name(uri),"channel",uri.getHost());
+                JSONObject job=Transfers.add(MainActivity.this,entry,option);
+                if("queued".equals(job.optString("state")))startTransfers(null);
+                js("directQueued("+JSONObject.quote(job.optString("id"))+")");
+            }catch(Exception ex){js("directQueueError('Could not queue this file. Try again.')");}
+        });}
+        @JavascriptInterface public void bulkDirect(String links,boolean wifi,long when){pool.submit(()->{
+            List<java.net.URI> urls=new ArrayList<>();
+            try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.StringReader(links==null?"":links))){
+                int number=0;
+                for(String line;(line=reader.readLine())!=null;){
+                    number++;
+                    line=line.trim();
+                    if(line.isEmpty())continue;
+                    java.net.URI uri=DirectDownload.link(line);
+                    if(uri==null){
+                        String error="Line "+number+" needs a direct public HTTP(S) file URL.";
+                        runOnUiThread(()->js("bulkDirectError("+JSONObject.quote(error)+")"));
+                        return;
+                    }
+                    urls.add(uri);
+                }
+                if(urls.isEmpty()){runOnUiThread(()->js("bulkDirectError('Enter at least one direct file URL.')"));return;}
+                int added=Transfers.addDirectBatch(MainActivity.this,urls,wifi,Math.max(0,when));
+                runOnUiThread(()->{
+                    try{if(added>0)startTransfers(null);}
+                    catch(RuntimeException ex){message("Files queued. Reopen LinkDrop to start them.");}
+                    js("bulkDirectQueued("+added+","+(urls.size()-added)+")");
+                });
+            }catch(Exception ex){runOnUiThread(()->js("bulkDirectError('Could not queue these files. Try again.')"));}
+        });}
+        @JavascriptInterface public void prioritizeDirect(String id,boolean priority){runOnUiThread(()->{
+            if(Transfers.prioritizeDirect(MainActivity.this,id,priority))js("refreshJobs()");
+        });}
+        @JavascriptInterface public void pauseDirect(String id){runOnUiThread(()->{
+            if(DirectDownload.isJob(Transfers.get(id)))transferAction("pause",id);
+        });}
+        @JavascriptInterface public void resumeDirect(String id){runOnUiThread(()->{
+            if(Transfers.resumeDirect(MainActivity.this,id))startTransfers(null);
         });}
         @JavascriptInterface public void download(String group,int index,String quality,String extras){runOnUiThread(()->enqueue(group,index,quality,extras));}
         @JavascriptInterface public String updateSettings(){

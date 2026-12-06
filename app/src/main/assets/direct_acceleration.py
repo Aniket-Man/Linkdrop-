@@ -1,0 +1,307 @@
+"""Run aria2 against a private range gateway. Only the app transport contacts the origin."""
+import ctypes
+import http.server
+import secrets
+import signal
+import subprocess
+import threading
+
+
+class RangeAdmission:
+    def __init__(self, maximum):
+        self.cv = threading.Condition()
+        self.maximum = maximum
+        self.target = min(2, maximum)
+        self.active = 0
+        self.closed = False
+        self.previous = 0
+        self.baseline = 0
+        self.trial = False
+        self.hold = 0
+
+    def enter(self):
+        with self.cv:
+            self.cv.wait_for(lambda: self.closed or self.active < self.target)
+            if self.closed:
+                return False
+            self.active += 1
+            return True
+
+    def leave(self):
+        with self.cv:
+            self.active -= 1
+            self.cv.notify_all()
+
+    def close(self):
+        with self.cv:
+            self.closed = True
+            self.cv.notify_all()
+
+    def observe(self, rate):
+        with self.cv:
+            if not rate or not self.active:
+                return
+            if self.trial:
+                if rate < self.baseline * 1.05:
+                    self.target -= 1
+                self.trial = False
+                self.hold = 2
+            elif self.previous and rate < self.previous * .65 and self.target > 1:
+                self.target -= 1
+                self.hold = 2
+            elif self.hold:
+                self.hold -= 1
+            elif self.active == self.target and self.target < self.maximum:
+                self.baseline = rate
+                self.trial = True
+                self.target += 1
+            self.previous = rate
+            self.cv.notify_all()
+
+
+class RangeGateway(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 12
+
+    def __init__(self, url, etag, total, headers, ssl_context, maximum):
+        self.resource = url
+        self.hash = digest(url)
+        self.etag = etag
+        self.total = total
+        self.headers = headers
+        self.tls = ssl_context
+        self.token = "/" + secrets.token_urlsafe(32)
+        self.admission = RangeAdmission(maximum)
+        self.lock = threading.Lock()
+        self.handled_bytes = 0
+        self.failure = None
+        self.clients = threading.BoundedSemaphore(maximum + 2)
+        super().__init__(("127.0.0.1", 0), GatewayRequest)
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(25)
+        return connection, address
+
+    def process_request(self, connection, address):
+        if not self.clients.acquire(blocking=False):
+            self.shutdown_request(connection)
+            return
+        try:
+            super().process_request(connection, address)
+        except BaseException:
+            self.clients.release()
+            raise
+
+    def process_request_thread(self, connection, address):
+        try:
+            super().process_request_thread(connection, address)
+        finally:
+            self.clients.release()
+
+    def track(self, count):
+        with self.lock:
+            self.handled_bytes += count
+
+    def fail(self, error):
+        with self.lock:
+            if not self.failure:
+                self.failure = error
+        self.admission.close()
+
+    def status(self):
+        with self.lock:
+            return self.handled_bytes, self.failure
+
+
+class GatewayRequest(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *_args):
+        pass
+
+    def validate(self):
+        self.close_connection = True
+        if self.path != self.server.token:
+            self.send_error(404)
+            return False
+        return True
+
+    def send_range_headers(self, start, end, partial):
+        self.send_response(206 if partial else 200)
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Connection", "close")
+        if partial:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, self.server.total))
+        self.end_headers()
+
+    def do_HEAD(self):
+        if self.validate():
+            self.send_range_headers(0, self.server.total - 1, False)
+
+    def do_GET(self):
+        if not self.validate():
+            return
+        raw = self.headers.get("Range")
+        total = self.server.total
+        if raw:
+            match = re.fullmatch(r"bytes=(\d{1,19})-(\d{0,19})", raw)
+            if not match:
+                self.send_error(416)
+                return
+            start = int(match[1])
+            end = int(match[2]) if match[2] else total - 1
+            if not 0 <= start <= end < total:
+                self.send_error(416)
+                return
+        else:
+            start, end = 0, total - 1
+        if not self.server.admission.enter():
+            self.send_error(503)
+            return
+        connection = None
+        try:
+            connection, response, final = request(self.server.resource, self.server.headers, self.server.tls,
+                                                  (self.server.hash, start, self.server.etag, end))
+            if response.status in (401, 403, 407, 429, 451) or 500 <= response.status <= 599:
+                check_status(response.status)
+            size = end - start + 1
+            expected = "bytes %d-%d/%d" % (start, end, total)
+            if (response.status != 206 or digest(final) != self.server.hash
+                    or response.getheader("ETag") != self.server.etag
+                    or response.getheader("Content-Range", "").strip() != expected
+                    or response.getheader("Content-Encoding", "identity").strip().lower() != "identity"
+                    or length(response) not in (-1, size)):
+                raise Failure("representation")
+            self.send_range_headers(start, end, bool(raw))
+            remaining = size
+            while remaining:
+                block = response.read(min(remaining, BLOCK))
+                if not block:
+                    raise Failure("network")
+                self.wfile.write(block)
+                self.server.track(len(block))
+                remaining -= len(block)
+        except Failure as error:
+            self.server.fail(error)
+        except ssl.SSLError:
+            self.server.fail(Failure("tls"))
+        except (BrokenPipeError, ConnectionResetError):
+            # aria2 may replace a connection as it splits a segment.
+            pass
+        except (OSError, http.client.HTTPException):
+            self.server.fail(Failure("network"))
+        finally:
+            if connection:
+                connection.close()
+            self.server.admission.leave()
+
+
+def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None):
+    headers = {"Accept-Encoding": "identity", "User-Agent": "LinkDrop Direct", "Connection": "close"}
+    if media_headers:
+        headers.update(media_headers)
+    connection, response, final = request(raw, {**headers, "Range": "bytes=0-0"}, ssl_context)
+    try:
+        if response.status in (200, 416):
+            return None
+        if response.status != 206:
+            check_status(response.status)
+        value = re.fullmatch(r"bytes 0-0/([0-9]{1,19})", response.getheader("Content-Range", "").strip())
+        etag = response.getheader("ETag", "")
+        if not value or not ETAG.fullmatch(etag) or length(response) not in (-1, 1):
+            return None
+        total = int(value[1])
+        if not 32 * 1024**2 <= total <= MAX_SIZE or expected_size and total != expected_size:
+            return None
+        details = info(response, final)
+        if shutil.disk_usage(folder).free < total * 2 + RESERVE:
+            raise Failure("storage")
+        maximum = min(maximum, 2 if total < 50 * 1024**2 else 4 if total < 250 * 1024**2
+                      else 6 if total < 1024**3 else 8)
+    finally:
+        connection.close()
+
+    output = folder / "aria.part"
+    control = folder / "aria.part.aria2"
+    checkpoint = folder / "aria.identity.json"
+    identity = {"source": digest(raw), "resolved": digest(final), "etag": etag, "size": total}
+    resume = False
+    try:
+        resume = (0 < control.stat().st_size <= 1024 * 1024 and 0 < output.stat().st_size <= total
+                  and checkpoint.stat().st_size <= 8192 and json.loads(checkpoint.read_text()) == identity)
+    except (OSError, ValueError):
+        pass
+    if not resume:
+        discard_acceleration(folder)
+    record(checkpoint, identity)
+    keep = False
+    gateway = RangeGateway(final, etag, total, headers, ssl_context, maximum)
+    process = thread = None
+    parent = os.getpid()
+    libc = ctypes.CDLL(None)
+
+    def stop_with_parent():
+        if libc.prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() != parent:
+            os._exit(125)
+
+    try:
+        options = [
+            executable, "--no-conf=true", "--enable-rpc=false", "--no-netrc=true",
+            "--all-proxy=", "--max-connection-per-server=" + str(maximum), "--split=" + str(maximum),
+            "--min-split-size=8M", "--max-tries=1", "--connect-timeout=10", "--timeout=20",
+            "--file-allocation=none", "--allow-overwrite=false", "--auto-file-renaming=false",
+            "--continue=" + ("true" if resume else "false"), "--auto-save-interval=1",
+            "--summary-interval=0", "--console-log-level=error",
+            "--show-console-readout=false", "--download-result=hide",
+            "--dir=" + str(folder), "--out=" + output.name,
+            "http://127.0.0.1:" + str(gateway.server_port) + gateway.token,
+        ]
+        env = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+        try:
+            process = subprocess.Popen(options, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, env=env, preexec_fn=stop_with_parent)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        thread = threading.Thread(target=gateway.serve_forever, daemon=True)
+        thread.start()
+        previous = 0
+        last = time.monotonic()
+        report({"bytes": 0, "total": total, "engine": "aria2"})
+        while process.poll() is None:
+            time.sleep(.25)
+            count, failure = gateway.status()
+            if failure:
+                raise failure
+            now = time.monotonic()
+            if now - last >= 1.5:
+                gateway.admission.observe((count - previous) / (now - last))
+                previous, last = count, now
+                report({"bytes": min(count, total - 1), "total": total, "engine": "aria2"})
+        _, failure = gateway.status()
+        if failure:
+            raise failure
+        if process.returncode or not output.is_file() or output.stat().st_size != total or control.exists():
+            return None
+        return output, total, details
+    except Failure as error:
+        keep = str(error) == "network"
+        raise
+    finally:
+        if process and process.poll() is None:
+            process.kill()
+            process.wait()
+        gateway.admission.close()
+        if thread:
+            gateway.shutdown()
+        gateway.server_close()
+        if not keep:
+            checkpoint.unlink(missing_ok=True)
+            control.unlink(missing_ok=True)
+
+
+def discard_acceleration(folder):
+    for name in ("aria.part", "aria.part.aria2", "aria.identity.json"):
+        (folder / name).unlink(missing_ok=True)

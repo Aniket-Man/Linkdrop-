@@ -6,7 +6,7 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import org.json.*;
 import java.io.File;
-import java.util.UUID;
+import java.util.*;
 
 final class Transfers {
     private static JSONArray rows;
@@ -19,7 +19,7 @@ final class Transfers {
             JSONObject j=rows.optJSONObject(i);
             if (j==null) continue;
             String state=j.optString("state");
-            if ("active".equals(state)||"queued".equals(state)||"canceling".equals(state)) {
+            if ("active".equals(state)||"queued".equals(state)||"canceling".equals(state)||"pausing".equals(state)) {
                 boolean completed=false;
                 String raw=j.optString("uri","");
                 if (!raw.isEmpty()) {
@@ -29,8 +29,11 @@ final class Transfers {
                         if (!completed) ctx.getContentResolver().delete(uri,null,null);
                     } catch (RuntimeException ignored) { }
                 }
-                put(j,"state",completed?"done":"canceling".equals(state)?"canceled":"queued");
-                put(j,"message",completed?"":"canceling".equals(state)?"Download canceled.":"Queued after interruption; download will restart.");
+                boolean direct=DirectDownload.isJob(j);
+                String recovered=completed?"done":"canceling".equals(state)?"canceled":"pausing".equals(state)?"paused":"queued";
+                put(j,"state",recovered);
+                put(j,"message",completed?"":"canceled".equals(recovered)?"Download canceled.":"paused".equals(recovered)
+                    ?"Download paused.":"Queued after interruption; download will "+(direct?"continue if supported.":"restart."));
                 if (!completed) j.remove("uri");
             }
         }
@@ -38,6 +41,13 @@ final class Transfers {
         if(dirs!=null)for(File dir:dirs){
             JSONObject j=get(dir.getName());String state=j==null?"":j.optString("state");
             if(!("queued".equals(state)||("failed".equals(state)&&j.optString("message").contains("(LD-NETWORK)")))||!ResumeFiles.retain(dir))Engine.remove(dir);
+        }
+        File[] directDirs=DirectDownload.directory(ctx,"").listFiles();
+        if(directDirs!=null)for(File dir:directDirs){
+            JSONObject j=get(dir.getName());
+            String state=j==null?"":j.optString("state");
+            boolean canRetry="queued".equals(state)||"paused".equals(state)||"failed".equals(state)&&j.optString("message").contains("(LD-NETWORK)");
+            if(!DirectDownload.isJob(j)||!canRetry||!DirectDownload.hasPartial(dir))Engine.remove(dir);
         }
         save(ctx);
     }
@@ -48,27 +58,71 @@ final class Transfers {
         ctx.getSharedPreferences("downloads",0).edit().putString("rows",rows.toString()).commit();
     }
     private static JSONObject newJob(JSONObject media,JSONObject option) throws JSONException {
-        return Video.obj("id",UUID.randomUUID().toString(),"url",media.getString("url"),"title",option.has("track")?option.getJSONObject("track").getString("title"):option.optString("itemTitle",media.getString("title")),
-            "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):option.optString("itemThumbnail",media.optString("thumbnail")));
+        return Video.obj("id",UUID.randomUUID().toString(),"url",option.optString("catalogueSource",media.getString("url")),"title",option.has("track")?option.getJSONObject("track").getString("title"):option.optString("itemTitle",media.getString("title")),
+            "channel",media.optString("channel"),"option",new JSONObject(option.toString()),"state","queued","time",System.currentTimeMillis(),"thumbnail",option.has("catalogueSource")?option.optString("itemThumbnail"):option.optJSONObject("track")!=null?option.getJSONObject("track").optString("artwork"):option.optString("itemThumbnail",media.optString("thumbnail")));
     }
     private static boolean readable(Context ctx,JSONObject row){
         String raw=row.optString("uri");if(raw.isEmpty())return false;
         Uri uri=Uri.parse(raw);if(!"content".equals(uri.getScheme()))return false;
         try(android.os.ParcelFileDescriptor fd=ctx.getContentResolver().openFileDescriptor(uri,"r")){
-            return fd!=null&&fd.getStatSize()>0;
+            return fd!=null&&(DirectDownload.isJob(row)?fd.getStatSize()>=0:fd.getStatSize()>0);
         }catch(Exception ex){return false;}
     }
-    private static JSONObject duplicate(Context ctx,JSONObject candidate){
-        JSONObject option=candidate.optJSONObject("option");if(option==null)return null;
+    private static List<String> duplicateKey(JSONObject row){
+        JSONObject option=row.optJSONObject("option");
+        if(option==null)return null;
         JSONObject track=option.optJSONObject("track");
-        String source=track==null?candidate.optString("url"):track.optString("trackUrl",candidate.optString("url"));
+        String source=track==null?row.optString("url"):track.optString("trackUrl",row.optString("url"));
+        if(source.isEmpty())return null;
+        if(DirectDownload.isJob(row))return Arrays.asList("direct",source,option.optString("sha256"));
+        return Arrays.asList(option.optString("mode"),source,row.optString("title"),option.optString("quality"),
+            option.optString("selector"),option.optString("label"),option.optString("extras"),option.optString("caption"));
+    }
+    private static boolean existing(Context ctx,JSONObject row){
+        if(row==null)return false;
+        switch(row.optString("state")){
+            case "active": case "queued": case "canceling": case "paused": case "pausing":return true;
+            case "done":return readable(ctx,row)&&(DirectDownload.isJob(row)||!row.optString("message").contains("Requested conversion unavailable"));
+            default:return false;
+        }
+    }
+    private static JSONObject duplicate(Context ctx,JSONObject candidate){
+        List<String> key=duplicateKey(candidate);
+        if(key==null)return null;
         for(int i=0;i<rows.length();i++){
-            JSONObject row=rows.optJSONObject(i);if(row==null)continue;String state=row.optString("state");
-            if(!"active".equals(state)&&!"queued".equals(state)&&!"done".equals(state)&&!"canceling".equals(state))continue;
-            JSONObject existing=row.optJSONObject("option");if(existing==null)continue;JSONObject existingTrack=existing.optJSONObject("track");
-            String other=existingTrack==null?row.optString("url"):existingTrack.optString("trackUrl",row.optString("url"));
-            if(!source.isEmpty()&&source.equals(other)&&candidate.optString("title").equals(row.optString("title"))&&option.optString("mode").equals(existing.optString("mode"))&&option.optString("quality").equals(existing.optString("quality"))&&option.optString("selector").equals(existing.optString("selector"))&&option.optString("label").equals(existing.optString("label"))&&option.optString("extras").equals(existing.optString("extras"))&&option.optString("caption").equals(existing.optString("caption"))&&(!"done".equals(state)||readable(ctx,row)&&!row.optString("message").contains("Requested conversion unavailable")))return row;
-        }return null;
+            JSONObject row=rows.optJSONObject(i);
+            if(row!=null&&key.equals(duplicateKey(row))&&existing(ctx,row))return row;
+        }
+        return null;
+    }
+    private static int addPrepared(Context ctx,List<JSONObject> prepared)throws JSONException{
+        Map<List<String>,List<JSONObject>> existingByKey=new HashMap<>();
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(row==null)continue;
+            List<String> key=duplicateKey(row);
+            if(key!=null)existingByKey.computeIfAbsent(key,unused->new ArrayList<>()).add(row);
+        }
+        Set<List<String>> accepted=new HashSet<>();
+        JSONArray updated=new JSONArray();
+        for(int i=0;i<rows.length();i++)updated.put(rows.opt(i));
+        int added=0;
+        for(JSONObject entry:prepared){
+            List<String> key=duplicateKey(entry);
+            if(key!=null){
+                if(!accepted.add(key))continue;
+                List<JSONObject> matches=existingByKey.get(key);
+                if(matches!=null&&matches.stream().anyMatch(row->existing(ctx,row)))continue;
+            }
+            updated.put(entry);
+            added++;
+        }
+        if(added>0){
+            if(!ctx.getSharedPreferences("downloads",0).edit().putString("rows",updated.toString()).commit())
+                throw new JSONException("Could not save the download queue.");
+            rows=updated;
+        }
+        return added;
     }
     static synchronized JSONObject add(Context ctx,JSONObject media,JSONObject option) throws JSONException {
         init(ctx);JSONObject job=newJob(media,option);JSONObject existing=duplicate(ctx,job);if(existing!=null)return existing;rows.put(job);save(ctx);return job;
@@ -78,8 +132,17 @@ final class Transfers {
         // Validate the whole batch before mutating the queue, then persist once.
         java.util.ArrayList<JSONObject> prepared=new java.util.ArrayList<>();
         for(JSONObject option:options)prepared.add(newJob(media,option));
-        int added=0;for(JSONObject job:prepared)if(duplicate(ctx,job)==null){rows.put(job);added++;}
-        save(ctx);return added;
+        return addPrepared(ctx,prepared);
+    }
+    static synchronized int addDirectBatch(Context ctx,java.util.List<java.net.URI> urls,boolean wifi,long when)throws JSONException {
+        init(ctx);
+        java.util.ArrayList<JSONObject> entries=new java.util.ArrayList<>();
+        JSONObject option=Video.obj("mode","direct","label","Original file","sha256","","wifi",wifi,"notBefore",when);
+        for(java.net.URI uri:urls){
+            JSONObject media=Video.obj("url",uri.toASCIIString(),"title",DirectDownload.name(uri),"channel",uri.getHost());
+            entries.add(newJob(media,option));
+        }
+        return addPrepared(ctx,entries);
     }
     static synchronized JSONObject get(String id) {
         for (int i=0;i<rows.length();i++) {JSONObject j=rows.optJSONObject(i); if(j.optString("id").equals(id)) return j;}
@@ -89,20 +152,57 @@ final class Transfers {
         boolean changed=false;
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.optJSONObject(i);
-            if(row!=null&&"queued".equals(row.optString("state"))){
+            if(row!=null&&!DirectDownload.isJob(row)&&"queued".equals(row.optString("state"))){
                 put(row,"state","failed");put(row,"message","YouTube returned a rate limit. Not attempted. Retry this download later. (LD-RATE)");changed=true;
             }
         }
         if(changed)save(ctx);
     }
-    static synchronized JSONObject claim(Context ctx,java.util.Set<String> excluded) {
-        for (int i=0;i<rows.length();i++) {
-            JSONObject j=rows.optJSONObject(i);
-            if (j.optString("state").equals("queued")&&!excluded.contains(j.optString("id"))) {
-                put(j,"state","active");j.remove("message");j.remove("summary");progress.remove(j.optString("id")); save(ctx); progress(j.optString("id"),-1,"Preparing","","",""); return j;
-            }
+    static synchronized JSONObject claim(Context ctx,Set<String> excluded,boolean wifi) {
+        JSONObject next=null;
+        long now=System.currentTimeMillis();
+        for(int i=0;i<rows.length();i++){
+            JSONObject job=rows.optJSONObject(i);
+            if(job==null||!"queued".equals(job.optString("state"))||excluded.contains(job.optString("id")))continue;
+            if(DirectDownload.scheduled(job)>now||DirectDownload.wifiOnly(job)&&!wifi)continue;
+            if(next==null)next=job;
+            if(job.optBoolean("priority")){next=job;break;}
+        }
+        if(next==null)return null;
+        String id=next.optString("id");
+        put(next,"state","active");
+        next.remove("message");next.remove("summary");progress.remove(id);
+        save(ctx);progress(id,-1,"Preparing","","","");
+        return next;
+    }
+    static synchronized JSONObject claimScheduled(Context ctx,boolean wifi){
+        long now=System.currentTimeMillis();
+        for(int i=0;i<rows.length();i++){
+            JSONObject job=rows.optJSONObject(i);
+            if(!DirectDownload.isJob(job)||!"queued".equals(job.optString("state"))||
+                    DirectDownload.wifiOnly(job)!=wifi||DirectDownload.scheduled(job)>now||
+                    !wifi&&DirectDownload.scheduled(job)==0)continue;
+            put(job,"state","active");job.remove("message");save(ctx);
+            return job;
         }
         return null;
+    }
+    static synchronized long directWakeTime(boolean wifi){
+        long earliest=Long.MAX_VALUE;
+        if(rows==null)return earliest;
+        for(int index=0;index<rows.length();index++){
+            JSONObject job=rows.optJSONObject(index);
+            if(DirectDownload.isJob(job)&&"queued".equals(job.optString("state"))&&DirectDownload.wifiOnly(job)==wifi
+                    &&(wifi||DirectDownload.scheduled(job)>0))
+                earliest=Math.min(earliest,DirectDownload.scheduled(job));
+        }
+        return earliest;
+    }
+    static synchronized boolean prioritizeDirect(Context ctx,String id,boolean priority){
+        JSONObject job=get(id);
+        if(!DirectDownload.isJob(job)||!"queued".equals(job.optString("state")))return false;
+        put(job,"priority",priority);save(ctx);
+        return true;
     }
     static synchronized boolean retryWithSource(Context ctx,String id,String source){
         JSONObject j=get(id);
@@ -116,6 +216,16 @@ final class Transfers {
         JSONObject j=get(id);
         if (j==null||j.optString("url").equals("local:whatsapp")||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
         put(j,"state","queued"); j.remove("message");j.remove("assets");j.remove("summary");j.remove("matchSuggestions"); save(ctx); return true;
+    }
+    static synchronized boolean resumeDirect(Context ctx,String id){
+        JSONObject job=get(id);
+        if(!DirectDownload.isJob(job)||!"paused".equals(job.optString("state")))return false;
+        state(ctx,id,"queued","");
+        return true;
+    }
+    static synchronized void title(Context ctx,String id,String title){
+        JSONObject job=get(id);
+        if(job!=null){put(job,"title",title);save(ctx);}
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
         JSONObject j=get(id); if (j==null) return;
@@ -168,7 +278,7 @@ final class Transfers {
     }
     static synchronized String snapshot() throws JSONException {
         JSONArray copy=new JSONArray(rows.toString());
-        for(int i=0;i<copy.length();i++){JSONObject j=copy.getJSONObject(i);JSONObject live=progress.get(j.optString("id"));if(live!=null)j.put("progress",live);}
+        for(int i=0;i<copy.length();i++){JSONObject j=copy.getJSONObject(i);JSONObject live=progress.get(j.optString("id"));if(live!=null)j.put("progress",live);if(DirectDownload.isJob(j))j.remove("url");}
         return Video.obj("jobs",copy).toString();
     }
 }

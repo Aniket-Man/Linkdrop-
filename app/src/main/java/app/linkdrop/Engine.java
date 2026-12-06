@@ -231,11 +231,11 @@ final class Engine {
             pb.redirectErrorStream(true);
             Process process=pb.start();
             java.util.concurrent.ScheduledExecutorService timer=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
-            java.util.concurrent.ScheduledFuture<?> deadline=timer.schedule(()->process.destroyForcibly(),35,java.util.concurrent.TimeUnit.SECONDS);
+            java.util.concurrent.ScheduledFuture<?> deadline=timer.schedule(()->process.destroyForcibly(),"playlist".equals(kind)?150:35,java.util.concurrent.TimeUnit.SECONDS);
             try{
                 task.attach(process);StringBuilder raw=new StringBuilder();
                 try(BufferedReader in=reader(process.getInputStream())){
-                    String line;while((line=in.readLine())!=null){task.check();if(raw.length()+line.length()>500000)throw new IOException("Music catalogue response too large.");raw.append(line).append('\n');}
+                    String line;while((line=in.readLine())!=null){task.check();if(raw.length()+line.length()>24*1024*1024)throw new IOException("Music catalogue response too large.");raw.append(line).append('\n');}
                 }
                 int status=process.waitFor();task.check();
                 if(status!=0)throw new IOException("Music catalogue unavailable. Try again. (LD-NETWORK)");
@@ -252,6 +252,98 @@ final class Engine {
             }finally{deadline.cancel(false);timer.shutdownNow();task.detach(process);process.destroyForcibly();}
         }finally{requests.release();}
     }
+    interface DirectProgress { void update(long bytes,long total,String engine); }
+
+    static boolean hasAria(Context ctx){
+        return new File(ctx.getApplicationInfo().nativeLibraryDir,"libaria2c.so").canExecute();
+    }
+
+    static JSONObject ariaMediaFormat(String raw,String selector,String ext){
+        if(raw==null||!selector.matches("[0-9]{1,6}")||!ext.matches("[A-Za-z0-9]{1,8}"))return null;
+        try{
+            JSONObject info=new JSONObject(raw);
+            if(info.optBoolean("has_drm")||info.optBoolean("is_live"))return null;
+            JSONArray formats=info.optJSONArray("formats");
+            if(formats==null)return null;
+            for(int i=0;i<formats.length();i++){
+                JSONObject format=formats.optJSONObject(i);
+                if(format==null||!selector.equals(format.optString("format_id")))continue;
+                java.net.URI url=DirectFilePolicy.parse(format.optString("url"));
+                if(url==null||!"https".equalsIgnoreCase(url.getScheme())||
+                    !url.getHost().toLowerCase(Locale.ROOT).endsWith(".googlevideo.com")||
+                    !ext.equals(format.optString("ext"))||!"https".equals(format.optString("protocol"))||
+                    format.optBoolean("has_drm")||format.has("fragments")||
+                    format.optLong("filesize")<32*TurboPolicy.MIB)return null;
+                JSONObject headers=format.optJSONObject("http_headers");
+                if(headers==null)headers=info.optJSONObject("http_headers");
+                JSONObject safe=new JSONObject();
+                if(headers!=null)for(Iterator<String> names=headers.keys();names.hasNext();){
+                    String name=names.next(),value=headers.optString(name);
+                    if(!Arrays.asList("user-agent","accept","accept-language","sec-fetch-mode").contains(name.toLowerCase(Locale.ROOT))||
+                        value.length()>2048||value.chars().anyMatch(ch->ch<32||ch>126))return null;
+                    String canonical=Arrays.asList("User-Agent","Accept","Accept-Language","Sec-Fetch-Mode").stream()
+                        .filter(key->key.equalsIgnoreCase(name)).findFirst().get();
+                    safe.put(canonical,value);
+                }
+                return Video.obj("url",url.toASCIIString(),"media_size",format.getLong("filesize"),"headers",safe);
+            }
+        }catch(Exception ignored){}
+        return null;
+    }
+
+    static JSONObject downloadDirect(Context ctx,Task task,String url,File folder,String checksum,int limit,int connections,long network,DirectProgress progress)throws Exception {
+        return runDirect(ctx,task,folder,connections,progress,Video.obj("url",url,"sha256",checksum,
+            "bytes_per_second",limit,"network",Long.toUnsignedString(network)));
+    }
+
+    static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,DirectProgress progress)throws Exception {
+        if(connections<2||!hasAria(ctx))return false;
+        return !runDirect(ctx,task,folder,connections,progress,format).optBoolean("unsupported");
+    }
+
+    private static JSONObject runDirect(Context ctx,Task task,File folder,int connections,DirectProgress progress,JSONObject request)throws Exception{
+        task.check();
+        File home=setup(ctx);
+        String script=text(ctx.getAssets().open("direct_acceleration.py"))+"\n"
+                +text(ctx.getAssets().open("direct_download.py"));
+        File nativeDir=new File(ctx.getApplicationInfo().nativeLibraryDir);
+        File aria=new File(nativeDir,"libaria2c.so");
+        String python=new File(nativeDir,"libpython.so").getPath();
+        request.put("folder",folder.getPath());
+        request.put("connections",connections);
+        request.put("aria",aria.canExecute()?aria.getPath():"");
+        ProcessBuilder builder=new ProcessBuilder(python,"-u","-c",script).redirectError(new File("/dev/null"));
+        configure(ctx,home,builder);
+        Process process=builder.start();
+        try {
+            task.attach(process);
+            try(OutputStream input=process.getOutputStream()){
+                input.write(request.toString().getBytes(StandardCharsets.UTF_8));
+            }
+            JSONObject result=null;
+            try(BufferedReader output=reader(process.getInputStream())){
+                for(String line;(line=output.readLine())!=null;){
+                    task.check();
+                    JSONObject event=new JSONObject(line);
+                    if(event.has("error"))throw new IOException(DirectDownload.failure(event.getString("error")));
+                    if(event.optBoolean("done"))result=event;
+                    else progress.update(event.getLong("bytes"),event.getLong("total"),event.optString("engine","HTTP"));
+                }
+            }
+            int exit=process.waitFor();
+            task.check();
+            if(exit!=0||result==null)throw new IOException("The direct download engine stopped unexpectedly.");
+            return result;
+        } finally {
+            task.detach(process);
+            process.destroyForcibly();
+            boolean interrupted=Thread.interrupted();
+            try{process.waitFor(2,java.util.concurrent.TimeUnit.SECONDS);}
+            catch(InterruptedException ex){interrupted=true;}
+            if(interrupted)Thread.currentThread().interrupt();
+        }
+    }
+
     private static void configure(Context ctx,File home,ProcessBuilder pb) {
         String nativeDir=ctx.getApplicationInfo().nativeLibraryDir;
         File py=new File(home,"python/usr");

@@ -194,7 +194,7 @@ final class UpdateManager {
             activity.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+activity.getPackageName())));
             throw new IOException("Allow installation from Linkdrop, then tap Install update again.");
         }
-        Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://app.linkdrop.updates/update.apk"),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(Uri.parse("content://"+activity.getPackageName()+".updates/update.apk"),"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         activity.startActivity(intent);
     }
 }

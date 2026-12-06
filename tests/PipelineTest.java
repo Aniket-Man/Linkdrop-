@@ -34,6 +34,11 @@ public final class PipelineTest {
         Pipeline r=new Pipeline();add(r,"one",M);add(r,"two",M);add(r,"three",M);
         enter(r,"one",M,5);enter(r,"two",M,5);check(!r.tryEnter("three",M,5),"match cap");
         r.remove("one");enter(r,"three",M,5);
+        Pipeline mixed=new Pipeline();add(mixed,"file",D);add(mixed,"media",D);add(mixed,"pending",M);
+        enter(mixed,"file",D,5);enter(mixed,"media",D,5);enter(mixed,"pending",M,5);
+        List<String> mixedBlocked=mixed.blockPending(id->!id.equals("file"),id->false);
+        check(mixedBlocked.equals(Arrays.asList("media","pending"))&&!mixed.blocked("file"),
+            "provider limit isolates direct files and still blocks media jobs waiting for a connection");
         System.out.println("Pipeline limits, FIFO, cancellation, stage overlap and rate-limit checks passed");
     }
 }

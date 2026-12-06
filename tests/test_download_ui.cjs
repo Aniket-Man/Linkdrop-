@@ -166,13 +166,18 @@ const jobs=[
    await page.locator('#musicSearch').fill('Test artist');
    await page.locator('#musicSearchKinds [data-kind="artists"]').click();
    await page.evaluate(()=>musicSearchResults(window.musicCalls.at(-1)[2],[{id:'UCtest',kind:'artist',title:'Test artist',artist:'',album:'',duration:0}]));
-   await page.locator('#musicSearchResults button').click();
+   await page.locator('#musicSearchResults .explore-collection').click();
    assert.deepEqual((await page.evaluate(()=>window.musicCalls.at(-1))).slice(0,2),['UCtest','artist']);
    await page.evaluate(()=>musicSearchResults(window.musicCalls.at(-1)[2],[{id:'MPREtest',kind:'album',title:'Test album',artist:'Test artist'}]));
-   await page.locator('#musicSearchResults button').click();
+   await page.locator('#musicSearchResults .explore-collection').click();
    assert.deepEqual((await page.evaluate(()=>window.musicCalls.at(-1))).slice(0,2),['MPREtest','album']);
    await page.evaluate(()=>musicSearchResults(window.musicCalls.at(-1)[2],[{id:'abcdefghijk',kind:'song',title:'Test track',artist:'Test artist',duration:180}]));
    assert.equal(await page.locator('#musicSearchResults strong').textContent(),'Test track');
+   await page.evaluate(()=>{Mobile.downloadCatalogue=(...args)=>{window.catalogueBatch=args;catalogueQueued(1,0)};});
+   await page.locator('#musicSelectAll').check();await page.locator('#musicDownloadSelected').click();
+   await page.locator('#exploreQuality').selectOption('mp3-320');await page.locator('#exploreQueue').click();
+   assert.equal(await page.evaluate(()=>JSON.parse(window.catalogueBatch[1])[0]),'abcdefghijk');
+   assert.equal(await page.evaluate(()=>window.catalogueBatch[2]),'mp3-320');
    await page.locator('#musicBrowseBack').click();
    assert.equal(await page.locator('#musicResultsHeading').textContent(),'Test artist');
    await page.locator('#navLib').click();
@@ -186,6 +191,56 @@ const jobs=[
    await page.locator('#repairMusicBatch').click();await page.locator('#musicConfirmYes').click();
    assert((await page.evaluate(()=>window.repairBatch)).length>0);
    await page.evaluate(()=>batchRepairFinished());
+   if(width===390){
+    await page.locator('#navExplore').click();
+    await page.evaluate(()=>{
+      openMusicCollection({id:'PLbatch',kind:'playlist',title:'Large playlist'});
+      const tracks=Array.from({length:150},(_,i)=>({id:'song'+String(i).padStart(7,'0'),kind:'song',title:'Track '+i}));
+      musicSearchPart(musicRequest,tracks.slice(0,75),false);
+      musicSearchPart(musicRequest,tracks.slice(75),true);
+    });
+    await page.getByRole('button',{name:'Download all 150 listed tracks'}).click();
+    assert.equal(await page.locator('#exploreQualityInfo').textContent(),'150 selected tracks');
+    await page.locator('#exploreQueue').click();
+    assert.equal(await page.evaluate(()=>JSON.parse(window.catalogueBatch[1]).length),150);
+    await page.locator('#navLink').click();
+    await page.evaluate(()=>{
+      Mobile.inspect=()=>showDirectFile('download.zip','test.example.org',true);
+      Mobile.downloadDirect=(hash,limit)=>{window.fileChecksum=hash;window.fileLimit=limit;window.testJobs.push({id:'file',title:'download.zip',state:'active',channel:'test.example.org',option:{mode:'direct',label:'Original file'},progress:{percent:35,phase:'Downloading file'}});directQueued('file');};
+      Mobile.pauseDirect=id=>{window.testJobs.find(j=>j.id===id).state='paused';refreshJobs();};
+      Mobile.resumeDirect=id=>{window.testJobs.find(j=>j.id===id).state='queued';refreshJobs();};
+      Mobile.prioritizeDirect=(id,priority)=>{window.testJobs.find(j=>j.id===id).priority=priority;refreshJobs();};
+    });
+    await page.locator('#link').fill('http://test.example.org/download.zip');
+    await page.locator('#analyze').click();
+    assert(await page.locator('#directCleartext').isVisible());
+    await page.locator('#directChecksum').fill('bad hash');
+    await page.locator('#directDownload').click();
+    assert(await page.locator('#directError').isVisible());
+    await page.locator('#directChecksum').fill('a'.repeat(64));
+    await page.locator('#directSpeed').selectOption('1024');
+    await page.locator('#directDownload').click();
+    assert.equal(await page.evaluate(()=>window.fileChecksum),'a'.repeat(64));
+    assert.equal(await page.evaluate(()=>window.fileLimit),1024);
+    assert.equal(await page.locator('.detail-step.current strong').textContent(),'Downloading file');
+    await page.locator('#jobDetails').getByRole('button',{name:'Pause download'}).click();
+    assert.equal(await page.locator('#jobAction').textContent(),'Resume download');
+    await page.locator('#jobAction').click();
+    assert.equal(await page.locator('.detail-status').textContent(),'Waiting in queue');
+    await page.locator('#closeJob').click();
+    const fileRow=page.locator('#allList [data-job="file"]');
+    await fileRow.locator('.job-menu').click();
+    await fileRow.getByText('Prioritize download').click();
+    assert((await fileRow.locator('.status').textContent()).includes('Priority'));
+    await page.locator('#navLink').click();
+    await page.locator('#openBulkDirect').click();
+    const urls=Array.from({length:160},(_,i)=>'https://test.example.org/file-'+i).join('\n');
+    await page.locator('#bulkDirectLinks').fill(urls);
+    await page.evaluate(()=>{Mobile.bulkDirect=links=>{window.bulkQueue=links;bulkDirectQueued(2,0);};});
+    await page.locator('#queueBulkDirect').click();
+    assert.equal(await page.evaluate(()=>window.bulkQueue),urls);
+    assert(await page.locator('#library').isVisible());
+   }
    assert.equal(errors.length,0,errors.join('\n'));await page.close();
    console.log('Mobile UI passed at '+width+'px');
   }

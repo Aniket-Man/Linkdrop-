@@ -37,9 +37,9 @@ def browse(yt, key, kind):
                     track["artists"] = data.get("artists") or []
                 if not track.get("album"):
                     track["album"] = {"name": data.get("title") or ""}
-        return normalize(tracks, limit=100)
+        return normalize(tracks, limit=None)
     if kind == "playlist":
-        return normalize(yt.get_playlist(key[2:] if key.startswith("VL") else key, limit=100).get("tracks") or [], limit=100)
+        return normalize(yt.get_playlist(key[2:] if key.startswith("VL") else key, limit=None).get("tracks") or [], limit=None)
     data = yt.get_artist(key)
     def section(name):
         value = data.get(name) or {}
@@ -78,7 +78,7 @@ def normalize(items, limit=20):
                            album=str(album.get("name") or "")[:400],
                            duration=max(0, min(int(duration), 86400)), kind="song"))
         seen.add(video_id)
-        if len(result) >= limit:
+        if limit is not None and len(result) >= limit:
             break
     return result
 
@@ -109,11 +109,50 @@ def lyrics_for(yt, video_id):
         return []
     return [{"plain":plain,"source":"YouTube Music · "+str(response.get("source") or "Lyrics")[:100]}]
 
+def mixed(items):
+    result, seen = [], set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        kind = item.get("resultType")
+        if kind in ("song", "video"):
+            rows = normalize([item])
+            if kind == "video":
+                for row in rows: row["kind"] = "video"
+        elif kind in ("album", "artist", "playlist"):
+            rows = collections([item], kind)
+        else:
+            rows = []
+        for row in rows:
+            key = (row["kind"], row["id"])
+            if key not in seen:
+                result.append(row); seen.add(key)
+        if len(result) >= 30: break
+    return result
+
+def home(yt):
+    # Public shelves are heterogeneous; only retain recognized, validated items.
+    rows = []
+    for shelf in (yt.get_home(limit=3) or [])[:3]:
+        if not isinstance(shelf, dict): continue
+        for item in (shelf.get("contents") or [])[:20]:
+            if not isinstance(item, dict): continue
+            item = dict(item)
+            if not item.get("resultType"):
+                key = item.get("browseId") or item.get("playlistId") or ""
+                if item.get("videoId"): item["resultType"] = "song"
+                elif isinstance(key, str) and key.startswith("MPRE"): item["resultType"] = "album"
+                elif isinstance(key, str) and key.startswith(("PL","VL","RD","OLAK")): item["resultType"] = "playlist"
+                elif isinstance(key, str) and key.startswith("UC"): item["resultType"] = "artist"
+                if key: item["browseId"] = key
+            rows.append(item)
+    return mixed(rows)
+
 def main():
     import requests
     from ytmusicapi import YTMusic
     query, kind = sys.argv[1:3]
-    if not 1 <= len(query) <= 300 or kind not in ("songs", "videos", "albums", "artists", "playlists", "album", "artist", "playlist", "lyrics"):
+    if not 1 <= len(query) <= 300 or kind not in ("all", "home", "songs", "videos", "albums", "artists", "playlists", "album", "artist", "playlist", "lyrics"):
         print(json.dumps({"error": "invalid"}))
         return
     try:
@@ -124,7 +163,11 @@ def main():
                     response.raise_for_status()
             session.hooks["response"].append(check)
             yt = YTMusic(requests_session=session)
-            if kind == "lyrics":
+            if kind == "home":
+                hits = home(yt)
+            elif kind == "all":
+                hits = mixed(yt.search(query, limit=25))
+            elif kind == "lyrics":
                 hits = lyrics_for(yt, query)
             elif kind in ("album", "artist", "playlist"):
                 hits = browse(yt, query, kind)
@@ -133,6 +176,8 @@ def main():
                 hits = normalize(found) if kind in ("songs", "videos") else collections(found, {"albums":"album","artists":"artist","playlists":"playlist"}[kind])
             if kind in ("songs","videos"):
                 hits=rank(query,hits)
+                if kind == "videos":
+                    for hit in hits: hit["kind"] = "video"
             print(json.dumps({"items": hits}, ensure_ascii=True))
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else 0

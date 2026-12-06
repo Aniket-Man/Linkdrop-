@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# This ARM64 lab candidate is independent of the APK builder.
+set -euo pipefail
+
+if [[ $# != 2 ]]; then
+    printf 'Usage: %s ANDROID_NDK_R30 OUTPUT_DIRECTORY\n' "$0" >&2
+    exit 2
+fi
+ndk=$(realpath "$1")
+output=$(realpath -m "$2")
+if ! grep -Eq '^Pkg.Revision[[:space:]]*=[[:space:]]*30\.0\.16248370[[:space:]]*$' "$ndk/source.properties"; then
+    printf 'Android NDK r30 (30.0.16248370) is required.\n' >&2
+    exit 2
+fi
+
+mkdir -p "$output"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+archive="$stage/aria2-1.37.0.tar.xz"
+curl --fail --silent --show-error --location --retry 2 --max-time 120 -o "$archive" \
+    https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0.tar.xz
+printf '60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b  %s\n' "$archive" | sha256sum -c -
+tar -xJf "$archive" -C "$stage"
+source_dir="$stage/aria2-1.37.0"
+toolchain="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+
+# Upstream 1.37.0 calls these TLS-only methods unconditionally during shutdown.
+python3 - "$source_dir/src/Platform.cc" <<'PY'
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+source = path.read_text()
+calls = "  SocketCore::setClientTLSContext(nullptr);\n  SocketCore::setServerTLSContext(nullptr);\n"
+if source.count(calls) != 1:
+    raise SystemExit("The aria2 source does not match the expected TLS cleanup.")
+path.write_text(source.replace(calls, "#ifdef ENABLE_SSL\n" + calls + "#endif // ENABLE_SSL\n"))
+PY
+
+mkdir -p "$stage/compile" "$stage/empty-pkgconfig"
+cd "$stage/compile"
+PKG_CONFIG_PATH= PKG_CONFIG_LIBDIR="$stage/empty-pkgconfig" \
+CC="$toolchain/aarch64-linux-android29-clang" CXX="$toolchain/aarch64-linux-android29-clang++" \
+AR="$toolchain/llvm-ar" RANLIB="$toolchain/llvm-ranlib" STRIP="$toolchain/llvm-strip" \
+CFLAGS="-O2" CXXFLAGS="-O2 -std=c++17" LDFLAGS="-static-libstdc++ -Wl,-z,max-page-size=16384" \
+    "$source_dir/configure" --host=aarch64-linux-android --build=x86_64-pc-linux-gnu \
+    --disable-nls --disable-ssl --disable-bittorrent --disable-metalink \
+    --without-libxml2 --without-libexpat --without-libcares --without-libz --without-libssh2 \
+    --without-sqlite3 --disable-shared >"$output/configure.log" 2>&1 || {
+        tail -70 "$output/configure.log" >&2
+        exit 1
+    }
+make -j 4 >"$output/compile.log" 2>&1 || {
+    tail -70 "$output/compile.log" >&2
+    exit 1
+}
+
+"$toolchain/llvm-readelf" -h -lW -d src/aria2c >"$output/elf.txt"
+python3 - "$output/elf.txt" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+elf = Path(sys.argv[1]).read_text()
+loads = [line for line in elf.splitlines() if line.strip().startswith("LOAD ")]
+needed = set(re.findall(r"Shared library: \[([^\]]+)\]", elf))
+if (not re.search(r"Machine:\s+AArch64", elf) or "/system/bin/linker64" not in elf
+        or not loads or any(int(line.split()[-1], 16) < 16384 for line in loads)
+        or not needed.issubset({"libc.so", "libdl.so", "libm.so", "liblog.so"})):
+    raise SystemExit("Unexpected Android executable, segment alignment or runtime dependencies.")
+PY
+
+install -m 755 src/aria2c "$output/aria2c"
+cp "$source_dir/COPYING" "$source_dir/LICENSE.OpenSSL" "$source_dir/AUTHORS" "$archive" "$output/"
+(cd "$output" && sha256sum aria2c aria2-1.37.0.tar.xz >SHA256SUMS)
+printf 'Prepared an unbundled lab candidate in %s\n' "$output"

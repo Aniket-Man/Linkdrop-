@@ -48,11 +48,12 @@ final class Pipeline {
     synchronized void remove(String id){Job j=jobs.remove(id);if(j!=null)clearWaiting(id,j);}
     /** Stop prepared and matching work after a real provider rate limit. Already
      * downloading jobs and local finalization may finish; no timer retries the batch. */
-    synchronized List<String> blockPending(){
+    synchronized List<String> blockPending(){return blockPending(id->true,id->true);}
+    synchronized List<String> blockPending(java.util.function.Predicate<String> eligible,java.util.function.Predicate<String> started){
         List<String> result=new ArrayList<>();
         for(Map.Entry<String,Job> e:jobs.entrySet()){
             Job j=e.getValue();
-            if(j.blocked||j.stage==Stage.FINISH||(j.stage==Stage.DOWNLOAD&&j.held))continue;
+            if(!eligible.test(e.getKey())||j.blocked||j.stage==Stage.FINISH||(j.stage==Stage.DOWNLOAD&&j.held&&started.test(e.getKey())))continue;
             j.blocked=true;clearWaiting(e.getKey(),j);result.add(e.getKey());
         }
         return result;

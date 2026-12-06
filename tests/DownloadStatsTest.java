@@ -7,5 +7,10 @@ public class DownloadStatsTest {
   if(!s.downloaded().startsWith("3.00 MB"))throw new AssertionError(s.downloaded());
   s.transferred(4000000,4000);
   if(s.average().isEmpty()||s.elapsed(5000).equals(""))throw new AssertionError();
+  DownloadStats resumed=new DownloadStats(0);
+  resumed.restore(3000000);resumed.sample("direct",3000000,6000000,0,-1,1000);
+  resumed.sample("direct",4000000,6000000,0,-1,2000);
+  if(!resumed.speed().equals("1.00 MB/s")||!resumed.average().equals("1.00 MB/s")||
+      !resumed.downloaded().equals("4.00 MB / 6.00 MB"))throw new AssertionError("Restored bytes must not inflate throughput");
  }
 }

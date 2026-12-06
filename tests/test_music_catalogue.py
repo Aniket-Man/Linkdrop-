@@ -13,7 +13,7 @@ class Fixture:
     def get_album(self, key):
         return {"title":"Album","artists":[{"name":"Artist"}],"tracks":[{"videoId":"abcdefghijk","title":"Song","duration":"3:00"}]}
     def get_playlist(self, key, limit):
-        assert key=="PLabc" and limit==100
+        assert key=="PLabc" and limit is None
         return {"tracks":fixture}
     def get_artist(self, key):
         return {"name":"Artist","songs":{"results":fixture},"albums":{"results":[{"browseId":"MPREabc","title":"Album"}]}}
@@ -21,7 +21,12 @@ assert api["browse"](Fixture(),"MPREabc","album")[0]["artist"]=="Artist"
 assert len(api["browse"](Fixture(),"VLPLabc","playlist"))==1
 assert len(api["browse"](Fixture(),"UCabc","artist"))==2
 assert api["browse"](Fixture(),"../bad","album")==[]
-print("Collection browsing checks passed")
+class LargeFixture:
+    def get_playlist(self, key, limit):
+        assert limit is None
+        return {"tracks":[{"videoId":f"track{i:06}", "title":f"Track {i}", "artists":[{"name":"Artist"}]} for i in range(257)]}
+assert len(api["browse"](LargeFixture(),"PLfixture","playlist"))==257
+print("Collection browsing checks passed, including a 257-track playlist")
 
 class LyricsFixture:
     def get_watch_playlist(self,videoId,limit):
@@ -31,3 +36,10 @@ class LyricsFixture:
 assert api["lyrics_for"](LyricsFixture(),"abcdefghijk")[0]["plain"]=="test fixture"
 assert api["lyrics_for"](LyricsFixture(),"bad")==[]
 print("Lyrics source identity checks passed")
+
+assert api["mixed"]([dict(fixture[0],resultType="song"),{"resultType":"album","browseId":"MPREabc","title":"Album"}])[1]["kind"]=="album"
+class HomeFixture:
+    def get_home(self,limit):
+        return [{"contents":[fixture[0],{"browseId":"MPREabc","title":"Album"}]}]
+assert len(api["home"](HomeFixture()))==2
+print("Explore home and mixed search fixtures passed")
