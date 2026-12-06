@@ -347,6 +347,7 @@ $('linkform').onsubmit=e=>{e.preventDefault();analyze();};$('change').onclick=re
 for(const m of ['video','audio'])$(m+'Mode').onclick=()=>{mode=m;renderFormats();};
 $('download').onclick=()=>{if(!data||$('download').disabled)return;queueChoice(selection[mode],false);};
 $('parallel').value=String(Mobile.getParallel());$('parallel').onchange=()=>Mobile.setParallel(Number($('parallel').value));
+const transport=$('videoTransport');if(typeof Mobile.getVideoTransport==='function'){transport.value=Mobile.getVideoTransport();transport.querySelector('[value=tls]').disabled=!Mobile.supportsTlsAria();transport.querySelector('[value=cronet]').disabled=!Mobile.supportsCronet();transport.onchange=()=>Mobile.setVideoTransport(transport.value);}else transport.disabled=true;
 $('fastMetered').checked=Mobile.getFastMetered()===true;$('fastMetered').onchange=()=>Mobile.setFastMetered($('fastMetered').checked);
 $('link').addEventListener('paste',()=>{clearTimeout(pasteTimer);pasteTimer=setTimeout(()=>{if(/(?:youtu\.be|youtube\.com|open\.spotify\.com|instagram\.com|x\.com|twitter\.com)/i.test($('link').value))analyze();},100);});
 let availableUpdate=null,updateChannel='stable',updateState='idle',pendingPopup=false,popupSeen=0,lastBytes=0,lastStamp=0,updateRate=0;

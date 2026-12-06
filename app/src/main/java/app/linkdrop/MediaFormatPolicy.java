@@ -59,7 +59,7 @@ final class MediaFormatPolicy {
             JSONObject video=ariaMediaFormat(raw,ids[0],ve,true);
             if(video==null)return null;
             JSONObject audio=new JSONObject().put("selector",ids[1]).put("ext",ae).put("media_size",Math.max(0,a.optLong("filesize")));
-            video.put("selector",ids[0]);return new JSONObject[]{video,audio};
+            video.put("selector",ids[0]);video.put("video_transport",true);return new JSONObject[]{video,audio};
         }catch(Exception e){return null;}
     }
     static String rejection(String raw,String selector,String ext){
