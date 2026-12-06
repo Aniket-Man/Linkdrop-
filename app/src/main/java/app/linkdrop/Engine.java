@@ -197,7 +197,7 @@ final class Engine {
         } finally { task.detach(p); p.destroy(); }
     }
     private static synchronized File galleryHome(Context ctx,File home)throws IOException{
-        File target=new File(home,"gallery-runtime-1.32.22-ytm-1.12.4");
+        File target=new File(home,"gallery-runtime-1.32.22-ytm-1.12.4-rf-3.14.3");
         if(new File(target,"gallery_dl/__main__.py").isFile()&&new File(target,"ytmusicapi/__init__.py").isFile()&&new File(target,"certifi/cacert.pem").isFile())return target;
         remove(target);target.mkdirs();String prefix=target.getCanonicalPath()+File.separator;
         try(java.util.zip.ZipInputStream z=new java.util.zip.ZipInputStream(ctx.getAssets().open("gallery-runtime.zip"))){java.util.zip.ZipEntry e;
@@ -226,6 +226,7 @@ final class Engine {
             try(InputStream in=ctx.getAssets().open("music_catalogue.py")){script=text(in);}
             ProcessBuilder pb=new ProcessBuilder(ctx.getApplicationInfo().nativeLibraryDir+"/libpython.so","-u","-c",script,query,kind);
             configure(ctx,home,pb);pb.environment().put("PYTHONPATH",runtime.getPath());pb.environment().put("REQUESTS_CA_BUNDLE",new File(runtime,"certifi/cacert.pem").getPath());
+            pb.environment().put("RAPIDFUZZ_IMPLEMENTATION","python");
             pb.redirectErrorStream(true);
             Process process=pb.start();
             java.util.concurrent.ScheduledExecutorService timer=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();

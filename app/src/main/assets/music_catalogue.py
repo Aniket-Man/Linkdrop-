@@ -3,6 +3,7 @@ import functools
 import json
 import re
 import sys
+import unicodedata
 
 ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
@@ -81,11 +82,38 @@ def normalize(items, limit=20):
             break
     return result
 
+def rank(query, hits):
+    from rapidfuzz.distance import Levenshtein
+    def normalized(s):
+        return " ".join(unicodedata.normalize("NFKC", s).casefold().split())
+    target = normalized(query)
+    return sorted(hits, key=lambda h: max(
+        Levenshtein.normalized_similarity(target, normalized(h["title"]+" "+h["artist"])),
+        Levenshtein.normalized_similarity(target, normalized(h["artist"]+" "+h["title"])),
+        Levenshtein.normalized_similarity(target, normalized(h["title"])),
+    ), reverse=True)
+
+def lyrics_for(yt, video_id):
+    if not ID.fullmatch(video_id):
+        return []
+    watch = yt.get_watch_playlist(videoId=video_id, limit=1)
+    tracks = watch.get("tracks") or []
+    if not tracks or tracks[0].get("videoId") != video_id:
+        return []
+    key = watch.get("lyrics")
+    if not isinstance(key,str) or not key.startswith("MPLYt") or not BROWSE.fullmatch(key):
+        return []
+    response = yt.get_lyrics(key, timestamps=False) or {}
+    plain = response.get("lyrics")
+    if not isinstance(plain,str) or not 0<len(plain)<=50000:
+        return []
+    return [{"plain":plain,"source":"YouTube Music · "+str(response.get("source") or "Lyrics")[:100]}]
+
 def main():
     import requests
     from ytmusicapi import YTMusic
     query, kind = sys.argv[1:3]
-    if not 1 <= len(query) <= 300 or kind not in ("songs", "videos", "albums", "artists", "playlists", "album", "artist", "playlist"):
+    if not 1 <= len(query) <= 300 or kind not in ("songs", "videos", "albums", "artists", "playlists", "album", "artist", "playlist", "lyrics"):
         print(json.dumps({"error": "invalid"}))
         return
     try:
@@ -96,11 +124,15 @@ def main():
                     response.raise_for_status()
             session.hooks["response"].append(check)
             yt = YTMusic(requests_session=session)
-            if kind in ("album", "artist", "playlist"):
+            if kind == "lyrics":
+                hits = lyrics_for(yt, query)
+            elif kind in ("album", "artist", "playlist"):
                 hits = browse(yt, query, kind)
             else:
                 found = yt.search(query, filter=kind, limit=15)
                 hits = normalize(found) if kind in ("songs", "videos") else collections(found, {"albums":"album","artists":"artist","playlists":"playlist"}[kind])
+            if kind in ("songs","videos"):
+                hits=rank(query,hits)
             print(json.dumps({"items": hits}, ensure_ascii=True))
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else 0

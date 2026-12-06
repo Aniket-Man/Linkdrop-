@@ -236,7 +236,7 @@ public class TransferService extends Service {
                 update(id,title,"Adding song information",-1,true);
                 if(extras.optBoolean("lyrics",true)||extras.optBoolean("lrc",true)||extras.optBoolean("txt",false)){
                     update(id,title,"Finding lyrics",-1,true);
-                    try{while(!lyricsSlots.tryAcquire(250,TimeUnit.MILLISECONDS))operation.check();try{operation.check();lyrics=Lyrics.lookup(this,operation,outputs[0],track,extras.optBoolean("lrc",true));}finally{lyricsSlots.release();}}catch(Exception ex){operation.check();report.put("lyricsError",ex.getMessage()==null?"Lookup failed":ex.getMessage());}
+                    try{while(!lyricsSlots.tryAcquire(250,TimeUnit.MILLISECONDS))operation.check();try{operation.check();lyrics=Lyrics.lookup(this,operation,outputs[0],track,extras.optBoolean("lrc",true),source);}finally{lyricsSlots.release();}}catch(Exception ex){operation.check();report.put("lyricsError",ex.getMessage()==null?"Lookup failed":ex.getMessage());}
                     if(lyrics==null){warning+="Lyrics unavailable. ";report.put("lyrics","unavailable");}
                     else {
                         report.put("lyricsSource",lyrics.optString("source"));

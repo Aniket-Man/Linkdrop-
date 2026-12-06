@@ -22,3 +22,12 @@ assert len(api["browse"](Fixture(),"VLPLabc","playlist"))==1
 assert len(api["browse"](Fixture(),"UCabc","artist"))==2
 assert api["browse"](Fixture(),"../bad","album")==[]
 print("Collection browsing checks passed")
+
+class LyricsFixture:
+    def get_watch_playlist(self,videoId,limit):
+        return {"tracks":[{"videoId":videoId}],"lyrics":"MPLYtabc"}
+    def get_lyrics(self,key,timestamps):
+        return {"lyrics":"test fixture","source":"fixture"}
+assert api["lyrics_for"](LyricsFixture(),"abcdefghijk")[0]["plain"]=="test fixture"
+assert api["lyrics_for"](LyricsFixture(),"bad")==[]
+print("Lyrics source identity checks passed")

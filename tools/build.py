@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a signed APK with the Android SDK command-line tools and a JDK."""
-import io, json, stat
+import io, json, stat, tarfile
 import argparse, hashlib, os, shutil, subprocess, tempfile, urllib.request, zipfile, sys
 from pathlib import Path
 
@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "app/src/main"
 CACHE = ROOT / ".runtime-cache"
 ARTIFACTS = {
+    "rapidfuzz.tar.gz": ("https://files.pythonhosted.org/packages/d3/28/9d808fe62375b9aab5ba92fa9b29371297b067c2790b2d7cda648b1e2f8d/rapidfuzz-3.14.3.tar.gz","2491937177868bc4b1e469087601d53f925e8d270ccc21e07404b4b5814b7b5f"),
     "mutagen.whl": ("https://files.pythonhosted.org/packages/b0/7a/620f945b96be1f6ee357d211d5bf74ab1b7fe72a9f1525aafbfe3aee6875/mutagen-1.47.0-py3-none-any.whl","edd96f50c5907a9539d8e5bba7245f62c9f520aef333d13392a79a4f70aca719"),
     "library.aar": ("https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar","579b5fb480892b1abc2b218c2089699d52759cc8d7ba256bf876453f0365faef"),
     "ffmpeg.aar": ("https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/ffmpeg/0.18.1/ffmpeg-0.18.1.aar","0a87ffa6cf912b0fe76c1a99b9107f543ee2f247935fae2c71f0822eb7bc5f49"),
@@ -49,8 +50,22 @@ def gallery_runtime(directory):
                     if name.startswith('/') or '..' in Path(name).parts or name in names: raise ValueError('Unexpected gallery wheel entry: '+name)
                     names.add(name)
                     out.writestr(name,z.read(entry))
-        for required in ('gallery_dl/__main__.py','ytmusicapi/__init__.py','requests/__init__.py','certifi/cacert.pem','urllib3/__init__.py'):
+        prefix="rapidfuzz-3.14.3/src/rapidfuzz/"
+        with tarfile.open(fetch("rapidfuzz.tar.gz"),"r:gz") as src:
+            for member in src:
+                if not member.isfile(): continue
+                if member.name=="rapidfuzz-3.14.3/LICENSE":
+                    name="rapidfuzz/LICENSE"
+                elif member.name.startswith(prefix) and member.name.endswith(".py"):
+                    name="rapidfuzz/"+member.name[len(prefix):]
+                else: continue
+                if '..' in Path(name).parts or name in names or member.size>2_000_000:
+                    raise ValueError("Unexpected RapidFuzz source entry: "+name)
+                names.add(name);out.writestr(name,src.extractfile(member).read())
+        for required in ('rapidfuzz/__init__.py','rapidfuzz/distance/Levenshtein_py.py','rapidfuzz/LICENSE','gallery_dl/__main__.py','ytmusicapi/__init__.py','requests/__init__.py','certifi/cacert.pem','urllib3/__init__.py'):
             if required not in names: raise ValueError('Missing gallery module: '+required)
+    env=dict(os.environ,PYTHONPATH=str(runtime),RAPIDFUZZ_IMPLEMENTATION="python")
+    subprocess.run([sys.executable,"-c","from rapidfuzz.distance import Levenshtein; assert abs(Levenshtein.normalized_similarity('song','songs')-0.8)<1e-9"],env=env,check=True)
     return runtime
 
 def main():

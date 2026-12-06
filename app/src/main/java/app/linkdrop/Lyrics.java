@@ -71,6 +71,17 @@ final class Lyrics {
         }
         return ambiguous?null:best;
     }
+    static JSONObject lookup(Context ctx,Engine.Task task,File audio,JSONObject track,boolean wantSynced,String selectedSource)throws Exception{
+        JSONObject primary=null;
+        try{primary=lookup(ctx,task,audio,track,wantSynced);}catch(Exception ex){task.check();}
+        if(primary!=null)return primary;
+        if(selectedSource==null||!selectedSource.matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}"))return null;
+        try{
+            JSONArray items=Engine.catalogue(ctx,task,selectedSource.substring(selectedSource.length()-11),"lyrics").optJSONArray("items");
+            JSONObject hit=items==null?null:items.optJSONObject(0);
+            return hit==null?null:result(hit.optString("plain"),"",hit.optString("source","YouTube Music"));
+        }catch(Exception ex){task.check();return null;}
+    }
     static JSONObject lookup(Context ctx,Engine.Task task,File audio,JSONObject track,boolean wantSynced)throws Exception{
         JSONObject local=null;long duration=track.optLong("duration");
         try{
