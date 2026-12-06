@@ -93,7 +93,7 @@ jobs:
           printf '5107f898313790e449e87eee2183d9a20602dee9  %s\n' "$RUNNER_TEMP/ndk-r30.zip" | sha1sum -c -
           unzip -q "$RUNNER_TEMP/ndk-r30.zip" -d "$RUNNER_TEMP"
           if [[ "$GITHUB_REF" == refs/heads/feature/turbo-next-transports ]]; then export LINKDROP_ARIA_TLS=1; fi
-          tools/build_aria2_lab.sh "$RUNNER_TEMP/android-ndk-r30" "$RUNNER_TEMP/aria-candidate"
+          bash tools/build_aria2_lab.sh "$RUNNER_TEMP/android-ndk-r30" "$RUNNER_TEMP/aria-candidate"
       - name: Build local-testing APK, not a stable update
         run: |
           python3 tools/build.py --preview --abi arm64-v8a --aria2-candidate "$RUNNER_TEMP/aria-candidate" --output build/Linkdrop-turbo-preview-arm64.apk
