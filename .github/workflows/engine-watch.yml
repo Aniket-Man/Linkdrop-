@@ -1,0 +1,24 @@
+name: LinkDrop engine compatibility monitor
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+  push:
+    branches: ['feature/music-discovery-performance']
+    paths: ['.github/workflows/engine-watch.yml','tools/check_engines.py']
+permissions:
+  contents: read
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare pinned engine versions with upstream
+        run: python3 tools/check_engines.py
+      - name: Inspect official aria2 Android candidate (no execution)
+        run: |
+          python3 tools/check_engines.py --inspect-aria2
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linkdrop-engine-report
+          path: build/engine-report.json
