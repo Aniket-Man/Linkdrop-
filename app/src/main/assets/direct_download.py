@@ -311,12 +311,13 @@ def main():
         ssl_context = ssl.create_default_context()
         folder = Path(args["folder"])
         if args.get("media") or args.get("media_size"):
+            reason=[]
             try:
                 done = accelerate(args["url"], folder, ssl_context, send, args["aria"],
                                   args["connections"], args.get("media_size",0), args.get("headers"),
-                                  media=True, yt_dlp=args.get("yt_dlp",""))
+                                  media=True, yt_dlp=args.get("yt_dlp",""), reason=reason)
                 if not done:
-                    send({"done": True, "unsupported": True, "reason": "server range or identity unsupported"})
+                    send({"done": True, "unsupported": True, reason": reason[0] if reason else "aria2 unavailable"})
                     return
                 output, size, _ = done
                 os.replace(output, folder / "data.part")

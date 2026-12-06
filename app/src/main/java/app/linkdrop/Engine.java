@@ -270,10 +270,11 @@ final class Engine {
         if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create stream folder.");
         String ext=format.getString("ext"),selector=format.getString("selector");long total=format.getLong("media_size");
         File file=new File(folder,"media."+ext);
-        if(preferAria&&downloadAcceleratedMedia(ctx,task,folder,format,connections,progress)){
+        final String[] nativeLabel={"yt-dlp"};
+        if(preferAria&&downloadAcceleratedMedia(ctx,task,folder,format,connections,(bytes,expected,engine)->{if(engine.startsWith("yt-dlp"))nativeLabel[0]=engine;progress.update(bytes,expected,engine);})){
             Files.move(new File(folder,"data.part").toPath(),file.toPath());
         }else{
-            progress.update(0,total,"yt-dlp");
+            progress.update(0,total,nativeLabel[0]);
             File info=new File(folder,"lookup.json");
             try{
                 Files.write(info.toPath(),raw.getBytes(StandardCharsets.UTF_8));
@@ -281,7 +282,7 @@ final class Engine {
                     "--progress-template","download:LDSTREAM|%(progress.downloaded_bytes)s",
                     "--concurrent-fragments",Integer.toString(connections),"--abort-on-unavailable-fragments",
                     "-f",selector,"-o",new File(folder,"media.%(ext)s").getPath(),"--load-info-json",info.getPath()));
-                run(ctx,task,args,line->{if(line.startsWith("LDSTREAM|")){long bytes=DownloadStats.number(line.substring(9));if(bytes>=0)progress.update(bytes,total,"yt-dlp");}});
+                run(ctx,task,args,line->{if(line.startsWith("LDSTREAM|")){long bytes=DownloadStats.number(line.substring(9));if(bytes>=0)progress.update(bytes,total,nativeLabel[0]);}});
             }finally{info.delete();}
         }
         task.check();

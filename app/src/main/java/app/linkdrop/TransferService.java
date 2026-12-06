@@ -181,8 +181,10 @@ public class TransferService extends Service {
             ActivityManager am=getSystemService(ActivityManager.class);
             boolean saver=pm!=null&&pm.isPowerSaveMode(), lowRam=am!=null&&am.isLowRamDevice();
             int thermal=pm==null?0:pm.getCurrentThermalStatus();
-            return fragments?FragmentPolicy.workers(unmetered,kbps,saver,lowRam,thermal)
-                :TurboPolicy.connectionCap(unmetered,kbps,saver,lowRam,thermal);
+            boolean fastMobile=getSharedPreferences("settings",0).getBoolean("fastMetered",false);
+            int policyBandwidth=!unmetered&&!fastMobile?Math.min(kbps,49999):kbps;
+            return fragments?FragmentPolicy.workers(unmetered,policyBandwidth,saver,lowRam,thermal)
+                :TurboPolicy.connectionCap(unmetered,policyBandwidth,saver,lowRam,thermal);
         } catch(RuntimeException e) {return 2;}
     }
     private int reserveConnections(String id,int requested,Engine.Task task)throws Exception{
@@ -387,15 +389,16 @@ public class TransferService extends Service {
             int requested=pair!=null?Math.min(fair,Math.max(target,1+TurboPolicy.fileCap(pair[0].optLong("media_size"),true))):exact==null?Math.min(fair,target):Math.min(fair,Math.max(target,TurboPolicy.fileCap(exact.optLong("media_size"),true)));
             int granted=social?1:reserveConnections(id,requested,operation);
             int fragments=Math.min(granted,target);
-            String routeNote=video?(resuming?"resuming existing transfer":!Engine.hasAria(this)?"aria2 unavailable":split&&pair==null?"split formats not eligible":split&&granted<2?"one transfer slot":!split&&exact==null?MediaFormatPolicy.rejection(fresh,o.optString("selector"),expectedExt):""):"";
-            android.util.Log.i("LinkDropTiming","media route: "+(routeNote.isEmpty()?"eligible or native audio":routeNote)+"; budget="+granted);
+            String initialRouteNote=video?(resuming?"resuming existing transfer":!Engine.hasAria(this)?"aria2 unavailable":split&&pair==null?"split formats not eligible":split&&granted<2?"one transfer slot":!split&&exact==null?MediaFormatPolicy.rejection(fresh,o.optString("selector"),expectedExt):""):"";
+            final String[] routeNote={initialRouteNote};
+            android.util.Log.i("LinkDropTiming","media route: "+(routeNote[0].isEmpty()?"eligible or native audio":routeNote[0])+"; budget="+granted);
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
             Engine.Line listener=line -> {
                 if(line.startsWith("LD|")) {
                     String[] f=line.split("\\|",-1); int pct=-1;
                     try {pct=Math.max(0,Math.min(100,(int)Double.parseDouble(f[1].replace("%","").trim())));} catch(Exception ignored) {}
-                    String phase=(!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video")+" · yt-dlp · up to "+fragments+" fragment workers"+(routeNote.isEmpty()?"":" · "+routeNote);
+                    String phase=(!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video")+" · yt-dlp · up to "+fragments+" fragment workers"+(routeNote[0].isEmpty()?"":" · "+routeNote[0]);
                     stats.sample(stat(f,10),DownloadStats.number(stat(f,6)),DownloadStats.number(stat(f,7)),DownloadStats.number(stat(f,8)),DownloadStats.number(stat(f,9)),SystemClock.elapsedRealtime());
                     update(id,title,phase,pct,false,stats.speed().isEmpty()?stat(f,3):stats.speed(),stats.downloaded().isEmpty()?stat(f,4):stats.downloaded(),stats.eta().isEmpty()?stat(f,5):stats.eta());
                 } else if (line.contains("LD_PROCESS")||line.startsWith("[Merger]")||line.startsWith("[ExtractAudio]")) {
@@ -418,6 +421,7 @@ public class TransferService extends Service {
                 }
             }
             if(!completed&&exact!=null&&(video||granted>1)&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
+                if(engine.startsWith("yt-dlp")){routeNote[0]=engine;stats.restartProgress();}
                 stats.sample("aria media",bytes,total,0,-1,SystemClock.elapsedRealtime());
                 update(id,title,(video?"Downloading video":"Downloading audio")+" · "+engine,
                     total>0?(int)Math.min(100,bytes*100.0/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());

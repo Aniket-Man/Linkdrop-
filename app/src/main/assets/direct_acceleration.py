@@ -199,30 +199,35 @@ class GatewayRequest(http.server.BaseHTTPRequestHandler):
             self.server.admission.leave()
 
 
-def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None, media=False, yt_dlp=""):
+def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None, media=False, yt_dlp="", reason=None):
+    def unsupported(why):
+        if reason is not None: reason.append(why)
+        return None
     headers = {"Accept-Encoding": "identity", "User-Agent": "LinkDrop Direct", "Connection": "close"}
     if media_headers:
         headers.update(media_headers)
     connection, response, final = request(raw, {**headers, "Range": "bytes=0-0"}, ssl_context)
     try:
         if response.status in (200, 416):
-            return None
+            return unsupported("server does not support byte ranges")
         if response.status != 206:
             check_status(response.status)
         value = re.fullmatch(r"bytes 0-0/([0-9]{1,19})", response.getheader("Content-Range", "").strip())
         etag = response.getheader("ETag", "")
-        if not value or not ETAG.fullmatch(etag) or length(response) not in (-1, 1):
-            return None
+        if not value or length(response) not in (-1, 1):
+            return unsupported("invalid range response")
+        if not ETAG.fullmatch(etag):
+            return unsupported("strong file identity unavailable")
         total = int(value[1])
         if not (1 if media else 2 * 1024**2) <= total <= MAX_SIZE or expected_size and total != expected_size:
-            return None
+            return unsupported("file size not verified")
         details = info(response, final)
         if shutil.disk_usage(folder).free < total * 2 + RESERVE:
             raise Failure("storage")
         maximum = min(maximum, 1 if total < 10 * 1024**2 else 2 if total < 50 * 1024**2 else 4 if total < 250 * 1024**2
                       else 6 if total < 1024**3 else 8)
         if maximum < (1 if media else 2):
-            return None
+            return unsupported("connection budget too low")
     finally:
         connection.close()
 
@@ -275,7 +280,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
             process = subprocess.Popen(options, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, env=env, preexec_fn=stop_with_parent)
         except (OSError, subprocess.SubprocessError):
-            return None
+            return unsupported("native aria2 could not start")
         thread = threading.Thread(target=gateway.serve_forever, daemon=True)
         thread.start()
         previous = 0
@@ -299,7 +304,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         if failure:
             raise failure
         if process.returncode or not output.is_file() or output.stat().st_size != total or control.exists():
-            return None
+            return unsupported("native aria2 did not finish")
         return output, total, details
     except Failure as error:
         keep = str(error) == "network"
@@ -332,7 +337,7 @@ def upstream_aria_options(archive, executable, output, maximum, resume, local_ur
                      "--enable-rpc=false", "--no-netrc=true", "--all-proxy=",
                      "--http-accept-gzip=false", "--max-tries=1", "--connect-timeout=10",
                      "--timeout=20", "--continue=" + ("true" if resume else "false"),
-                     "--auto-save-interval=1", "--check-certificate=true"]
+                     "--auto-save-interval=1"]
             params = {"quiet": True, "noprogress": True, "continuedl": True,
                       "external_downloader_args": {"aria2c": flags}}
             fd = Aria2cFD(ydl, params)
@@ -342,7 +347,8 @@ def upstream_aria_options(archive, executable, output, maximum, resume, local_ur
             cmd = fd._make_cmd(str(output), {"url": local_url, "protocol": "http"})
             if cmd[0] != executable or cmd[-1] != local_url:
                 raise ValueError("unexpected upstream command")
-            return cmd
+            # The Android native build has TLS disabled, and this URL is HTTP loopback only.
+            return [arg for arg in cmd if not arg.startswith("--check-certificate=")]
     finally:
         sys.path.remove(archive)
 

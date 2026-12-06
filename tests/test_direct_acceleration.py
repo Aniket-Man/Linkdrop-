@@ -111,6 +111,14 @@ class HybridTest(unittest.TestCase):
         self.server.size = 1024**2
         def pinned(host, _port):
             return socket.create_connection(self.server.server_address, timeout=4)
+        archive=os.environ.get("LINKDROP_TEST_YTDLP","")
+        if archive:
+            cmd=worker.upstream_aria_options(archive,ENGINE,Path(self.folder.name)/"aria.part",1,False,
+                "http://127.0.0.1:9999/fixture",Path(self.folder.name)/"external-empty.cookies")
+            self.assertIn("--max-connection-per-server=1",cmd)
+            self.assertIn("--split=1",cmd)
+            self.assertIn("--max-concurrent-downloads=1",cmd)
+            self.assertEqual(cmd[-1],"http://127.0.0.1:9999/fixture")
         with patch.object(worker, "pinned_socket", side_effect=pinned):
             result=worker.accelerate("http://files.example.org/archive.bin", Path(self.folder.name),
                 ssl.create_default_context(), lambda _: None, ENGINE, 1, media=True,
