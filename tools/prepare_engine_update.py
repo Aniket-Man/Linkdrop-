@@ -7,7 +7,11 @@ import urllib.request
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 def get(url,limit):
-    req=urllib.request.Request(url,headers={"User-Agent":"LinkDrop-engine-monitor","Accept":"application/json"})
+    headers={"User-Agent":"LinkDrop-engine-monitor","Accept":"application/json"}
+    # The read-only Actions token is used only on the GitHub API, never on asset URLs.
+    if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
+        headers["Authorization"]="Bearer "+os.environ["GH_TOKEN"]
+    req=urllib.request.Request(url,headers=headers)
     with urllib.request.urlopen(req,timeout=45) as response:
         data=response.read(limit+1)
     if len(data)>limit: raise ValueError("Unexpected response size")

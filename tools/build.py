@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a signed APK with the Android SDK command-line tools and a JDK."""
-import io, json, stat, tarfile
+import io, json, stat, tarfile, time
+from urllib.error import HTTPError, URLError
 import argparse, hashlib, os, shutil, subprocess, tempfile, urllib.request, zipfile, sys
 from pathlib import Path
 
@@ -30,10 +31,37 @@ def fetch(name):
     file = CACHE / name
     if not file.is_file() or digest(file) != expected:
         tmp = file.with_suffix('.partial')
-        with urllib.request.urlopen(url, timeout=120) as src, tmp.open('wb') as dst:
-            shutil.copyfileobj(src,dst)
-        if digest(tmp) != expected: raise ValueError('Unexpected checksum: '+name)
-        tmp.replace(file)
+        # Bound retries; respect Retry-After and verify every artifact before use.
+        for attempt in range(3):
+            try:
+                req=urllib.request.Request(url,headers={"User-Agent":"LinkDrop-verified-build"})
+                with urllib.request.urlopen(req, timeout=120) as src, tmp.open('wb') as dst:
+                    shutil.copyfileobj(src,dst)
+                if digest(tmp) != expected: raise ValueError('Unexpected checksum: '+name)
+                tmp.replace(file)
+                break
+            except HTTPError as exc:
+                tmp.unlink(missing_ok=True)
+                if exc.code not in (429,500,502,503,504) or attempt==2: raise
+                retry=exc.headers.get("Retry-After","")
+                delay=2**(attempt+1)
+                if retry:
+                    from email.utils import parsedate_to_datetime
+                    from datetime import datetime, timezone
+                    try: delay=max(delay,int(retry))
+                    except ValueError:
+                        try: delay=max(delay,(parsedate_to_datetime(retry)-datetime.now(timezone.utc)).total_seconds())
+                        except Exception: raise exc
+                if delay>120: raise
+                print(f"Dependency {name}: HTTP {exc.code}; retrying after {delay:.0f}s",flush=True)
+                time.sleep(delay)
+            except (URLError,TimeoutError):
+                tmp.unlink(missing_ok=True)
+                if attempt==2: raise
+                time.sleep(2**(attempt+1))
+            except Exception:
+                tmp.unlink(missing_ok=True)
+                raise
     return file
 
 def gallery_runtime(directory):

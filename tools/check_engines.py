@@ -4,13 +4,17 @@ import io
 import json
 import re
 import sys
+import os
 import urllib.request
 import zipfile
 from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 headers={"User-Agent":"LinkDrop-engine-monitor","Accept":"application/json"}
 def read(url,limit=4_000_000):
-    with urllib.request.urlopen(urllib.request.Request(url,headers=headers),timeout=25) as r:
+    request_headers=dict(headers)
+    if url.startswith("https://api.github.com/") and os.environ.get("GH_TOKEN"):
+        request_headers["Authorization"]="Bearer "+os.environ["GH_TOKEN"]
+    with urllib.request.urlopen(urllib.request.Request(url,headers=request_headers),timeout=25) as r:
         data=r.read(limit+1)
     if len(data)>limit: raise ValueError("Response exceeds limit")
     return data

@@ -35,6 +35,10 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;36.0.0'
+      - uses: actions/cache@v4
+        with:
+          path: .runtime-cache/*.aar
+          key: linkdrop-native-0.18.1-verified-v1
       - name: Compile Android development build
         run: python3 tools/build.py --allow-missing-guide-art --output build/Linkdrop-development-check.apk
       - name: Verify bundled acceleration binary
