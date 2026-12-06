@@ -52,3 +52,6 @@ Connection learning: use a small private preference keyed only by coarse network
 
 ## Live audio-slot handoff
 Reserve the original split lease. For gateway video, preconfigure aria2's local range ceiling one higher than initial origin admission. Audio completion opens that reserved slot without restarting the native process. Only gateway origin requests are counted. A completed video releases its slots. Actual extra ranges depend on native segment scheduling and file-size cap. Device validation pending.
+
+## TLS-native aria2 preview
+The new branch builds optional static OpenSSL 3.5.10 from hash-pinned source; Android ELF and TLS config are checked, APK includes licenses and source package includes both tarballs and the build patch. Explicit TLS transport selection uses a verified direct CDN URL and strong identity preflight, one contiguous native transfer with If-Match and CA verification. The experimental native binary rejects redirects. Ambiguous native errors are not automatically replayed. Unsupported preflight falls back to the existing gateway. Direct TLS remains single-connection until native multi-range response integrity is validated. No changes to production release branch.

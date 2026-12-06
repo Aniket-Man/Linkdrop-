@@ -116,6 +116,18 @@ class HybridTest(unittest.TestCase):
         admission.close()
         self.assertFalse(admission.enter())
 
+    def test_direct_tls_command(self):
+        ca=Path(self.folder.name)/"ca.pem";ca.write_text("fixture")
+        output=Path(self.folder.name)/"video.part"
+        cmd=worker.direct_tls_options("aria2c",output,"https://rr1.googlevideo.com/video",{"User-Agent":"test"},'"v1"',str(ca))
+        self.assertIn("--check-certificate=true",cmd)
+        self.assertIn("--max-connection-per-server=1",cmd)
+        self.assertIn('--header=If-Match: "v1"',cmd)
+        with self.assertRaises(worker.Failure):
+            worker.direct_tls_options("aria2c",output,"http://rr1.googlevideo.com/video",{},'"v1"',str(ca))
+        with self.assertRaises(worker.Failure):
+            worker.direct_tls_options("aria2c",output,"https://rr1.googlevideo.com/video",{"Cookie":"secret"},'"v1"',str(ca))
+
     def test_live_handoff(self):
         admission=worker.RangeAdmission(3,3)
         admission.active=3

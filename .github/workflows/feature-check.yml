@@ -91,13 +91,20 @@ jobs:
           curl --fail --silent --show-error --location --retry 3 https://dl.google.com/android/repository/android-ndk-r30-linux.zip -o "$RUNNER_TEMP/ndk-r30.zip"
           printf '5107f898313790e449e87eee2183d9a20602dee9  %s\n' "$RUNNER_TEMP/ndk-r30.zip" | sha1sum -c -
           unzip -q "$RUNNER_TEMP/ndk-r30.zip" -d "$RUNNER_TEMP"
+          if [[ "$GITHUB_REF" == refs/heads/feature/turbo-next-transports ]]; then export LINKDROP_ARIA_TLS=1; fi
           tools/build_aria2_lab.sh "$RUNNER_TEMP/android-ndk-r30" "$RUNNER_TEMP/aria-candidate"
       - name: Build local-testing APK, not a stable update
         run: |
-          python3 tools/build.py --abi arm64-v8a --aria2-candidate "$RUNNER_TEMP/aria-candidate" --output build/Linkdrop-turbo-preview-arm64.apk
+          python3 tools/build.py --preview --abi arm64-v8a --aria2-candidate "$RUNNER_TEMP/aria-candidate" --output build/Linkdrop-turbo-preview-arm64.apk
           python3 -c 'import zipfile; z=zipfile.ZipFile("build/Linkdrop-turbo-preview-arm64.apk"); assert "lib/arm64-v8a/libaria2c.so" in z.namelist() and "assets/licenses/aria2/COPYING" in z.namelist()'
           sha256sum build/Linkdrop-turbo-preview-arm64.apk > build/Linkdrop-turbo-preview-arm64.apk.sha256
-          tar -czf build/Linkdrop-turbo-preview-aria2-source.tar.gz -C "$RUNNER_TEMP/aria-candidate" aria2-1.37.0.tar.xz COPYING LICENSE.OpenSSL AUTHORS SHA256SUMS -C "$GITHUB_WORKSPACE" tools/build_aria2_lab.sh
+          extra=()
+          if [[ "$GITHUB_REF" == refs/heads/feature/turbo-next-transports ]]; then
+            test -f "$RUNNER_TEMP/aria-candidate/TLS-CANDIDATE"
+            extra=(openssl-3.5.10.tar.gz OPENSSL-LICENSE.txt TLS-CANDIDATE)
+            python3 -c 'import zipfile; z=zipfile.ZipFile("build/Linkdrop-turbo-preview-arm64.apk"); assert "assets/licenses/aria2/TLS-CANDIDATE" in z.namelist()'
+          fi
+          tar -czf build/Linkdrop-turbo-preview-aria2-source.tar.gz -C "$RUNNER_TEMP/aria-candidate" aria2-1.37.0.tar.xz COPYING LICENSE.OpenSSL AUTHORS SHA256SUMS "${extra[@]}" -C "$GITHUB_WORKSPACE" tools/build_aria2_lab.sh
       - uses: actions/upload-artifact@v4
         with:
           name: LinkDrop-turbo-native-local-preview

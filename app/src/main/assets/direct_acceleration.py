@@ -394,6 +394,92 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
             control.unlink(missing_ok=True)
 
 
+def direct_tls_options(executable, output, raw, headers, etag, ca):
+    parts, host, _ = endpoint(raw)
+    if parts.scheme != "https" or not host.endswith(".googlevideo.com"):
+        raise Failure("address")
+    if not ETAG.fullmatch(etag) or any(ord(c) > 126 for c in etag) or not Path(ca).is_file():
+        raise Failure("response")
+    options = [executable, "--no-conf=true", "--enable-rpc=false", "--no-netrc=true",
+               "--all-proxy=", "--check-certificate=true", "--ca-certificate=" + ca,
+               "--max-connection-per-server=1", "--split=1", "--max-concurrent-downloads=1",
+               "--max-tries=1", "--connect-timeout=10", "--timeout=30", "--file-allocation=none",
+               "--continue=false", "--allow-overwrite=false", "--auto-file-renaming=false",
+               "--summary-interval=0", "--console-log-level=error", "--show-console-readout=false",
+               "--download-result=hide", "--header=Accept-Encoding: identity",
+               "--header=If-Match: " + etag, "--dir=" + str(output.parent), "--out=" + output.name]
+    for name, value in headers.items():
+        if name.lower() not in ("user-agent", "accept", "accept-language", "sec-fetch-mode"):
+            raise Failure("response")
+        if any(ord(c) < 32 or ord(c) > 126 for c in value):
+            raise Failure("response")
+        options.append("--header=" + name + ": " + value)
+    return options + ["--", raw]
+
+
+def direct_tls_media(raw, folder, ssl_context, report, executable, expected, headers):
+    """Opt-in native HTTPS experiment: one contiguous stream, no redirects or insecure retries."""
+    parts, host, _ = endpoint(raw)
+    if parts.scheme != "https" or not host.endswith(".googlevideo.com"):
+        return None
+    connection, response, final = request(raw, {**headers, "Accept-Encoding": "identity",
+                                               "Connection": "close", "Range": "bytes=0-0"}, ssl_context)
+    try:
+        if response.status in (200, 416) or final != raw:
+            return None
+        check_status(response.status) if response.status != 206 else None
+        match = re.fullmatch(r"bytes 0-0/([0-9]{1,19})", response.getheader("Content-Range", ""))
+        etag = response.getheader("ETag", "")
+        if not match or not ETAG.fullmatch(etag) or any(ord(c)>126 for c in etag) or length(response) not in (-1,1):
+            return None
+        total = int(match[1])
+        if not 0 < total <= MAX_SIZE or expected and total != expected:
+            return None
+        info(response, final)
+        if shutil.disk_usage(folder).free < total * 2 + RESERVE:
+            raise Failure("storage")
+    finally:
+        connection.close()
+    ca = os.environ.get("SSL_CERT_FILE", "")
+    if not ca or not Path(ca).is_file():
+        return None
+    output = folder / "native-tls.part"
+    control = folder / "native-tls.part.aria2"
+    output.unlink(missing_ok=True)
+    control.unlink(missing_ok=True)
+    options = direct_tls_options(executable, output, raw, headers, etag, ca)
+    env = {k:v for k,v in os.environ.items() if not k.lower().endswith("_proxy")}
+    parent = os.getpid()
+    libc = ctypes.CDLL(None)
+    def stop_with_parent():
+        if libc.prctl(1, signal.SIGKILL, 0, 0, 0) or os.getppid() != parent:
+            os._exit(125)
+    try:
+        process = subprocess.Popen(options, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, env=env, preexec_fn=stop_with_parent)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    success = False
+    try:
+        report({"bytes": 0, "total": total, "engine": "aria2 TLS"})
+        while process.poll() is None:
+            time.sleep(.5)
+            count = output.stat().st_size if output.exists() else 0
+            report({"bytes": min(count,total-1), "total": total, "engine": "aria2 TLS"})
+        # Never retry an ambiguous native error using another engine (may be provider refusal).
+        if process.returncode or not output.is_file() or output.stat().st_size != total or control.exists():
+            raise Failure("native_tls")
+        success = True
+        return output, total, {"engine": "aria2 TLS"}
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if not success:
+            output.unlink(missing_ok=True)
+        control.unlink(missing_ok=True)
+
+
 def upstream_aria_options(archive, executable, output, maximum, resume, local_url, cookies):
     """Pinned yt-dlp command builder, never an origin URL or authenticated cookies."""
     if not re.fullmatch(r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+", local_url):

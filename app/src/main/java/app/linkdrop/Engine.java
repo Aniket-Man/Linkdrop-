@@ -262,6 +262,10 @@ final class Engine {
         return new File(ctx.getApplicationInfo().nativeLibraryDir,"libaria2c.so").canExecute();
     }
 
+    static boolean hasTlsAria(Context ctx){
+        if(!hasAria(ctx))return false;
+        try(InputStream input=ctx.getAssets().open("licenses/aria2/TLS-CANDIDATE")){return "openssl-3.5.10\nno-redirects\n".equals(text(input));}catch(IOException ex){return false;}
+    }
     static JSONObject ariaMediaFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext);}
     static JSONObject preferredVideoFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext,true);}
     static JSONObject[] splitMediaFormats(String raw,String selector,String ext){return MediaFormatPolicy.splitMediaFormats(raw,selector,ext);}
@@ -305,6 +309,7 @@ final class Engine {
         if(connections<1||!hasAria(ctx))return false;
         JSONObject request=new JSONObject(format.toString());request.put("media",true);
         request.put("ceiling",Math.max(connections,Math.min(TurboPolicy.MAX_CONNECTIONS,ceiling)));
+        if("tls".equals(ctx.getSharedPreferences("settings",0).getString("videoTransport","gateway"))&&hasTlsAria(ctx))request.put("direct_tls",true);
         String history=turboHistoryKey(ctx,format.optLong("media_size"));
         android.content.SharedPreferences prefs=ctx.getSharedPreferences("turbo-history-v1",0);
         long now=System.currentTimeMillis();
