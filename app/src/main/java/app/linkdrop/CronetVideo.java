@@ -36,7 +36,7 @@ final class CronetVideo {
         Files.deleteIfExists(partial.toPath());
         ExecutorService executor=Executors.newSingleThreadExecutor();
         CountDownLatch finished=new CountDownLatch(1);
-        final class Receiver extends UrlRequest.Callback {
+        final class Receiver implements UrlRequest.Callback {
             final ByteBuffer buffer=ByteBuffer.allocateDirect(256*1024);
             final byte[] block=new byte[256*1024];
             volatile long count,total,last=SystemClock.elapsedRealtime();
