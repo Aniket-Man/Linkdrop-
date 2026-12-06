@@ -2,7 +2,7 @@
 
 | Component | Bundled version or origin | Upstream |
 | --- | --- | --- |
-| yt-dlp and bundled Python packages, including yt-dlp-ejs | Official 2026.11.23 standalone Python zip application | https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23 |
+| yt-dlp and bundled Python packages, including yt-dlp-ejs | Official 2026.12.06 standalone Python zip application | https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06 |
 | Android CPython, QuickJS, FFmpeg, FFprobe and their native libraries | Native files from the 0.18.1 library and ffmpeg AARs | https://github.com/yausername/youtubedl-android/tree/0.18.1 |
 | DM Sans | Google Fonts variable font | https://github.com/google/fonts/tree/main/ofl/dmsans |
 
@@ -10,7 +10,7 @@ The runtime archives and the upstream yt-dlp executable retain their bundled lic
 
 Mutagen 1.47.0 (GPL-2.0-or-later) is bundled unmodified as a checksum-pinned Python wheel; its license notices remain inside the wheel. Source and licensing: https://github.com/quodlibet/mutagen/tree/release-1.47.0 ; exact source distribution: https://files.pythonhosted.org/packages/81/e6/64bc71b74eef4b68e61eb921dcf72dabd9e4ec4af1e11891bbd312ccbb77/mutagen-1.47.0.tar.gz .
 
-The development branch adds gallery-dl 1.32.22 (GPL-2.0-only), invoked as a separate process with requests, urllib3, certifi, idna and charset-normalizer. Unmodified pure-Python wheel contents and their notices are included in gallery-runtime.zip. Pinned wheel hashes are in tools/gallery-requirements.txt. Upstream source: https://pypi.org/project/gallery-dl/1.32.22/ ; source archive SHA256 4f5aa4ce08a192783bae93c97107faf93541a39b5780a979ea6a2e4793f4bc91. Review redistribution requirements before publishing.
+LinkDrop bundles gallery-dl 1.32.22 (GPL-2.0-only), invoked as a separate process with requests, urllib3, certifi, idna and charset-normalizer. Unmodified pure-Python wheel contents and their notices are included in gallery-runtime.zip. Pinned wheel hashes are in tools/gallery-requirements.txt. Upstream source: https://pypi.org/project/gallery-dl/1.32.22/ ; source archive SHA256 4f5aa4ce08a192783bae93c97107faf93541a39b5780a979ea6a2e4793f4bc91. Review redistribution requirements before publishing.
 
 YouTube Music public catalogue lookup uses ytmusicapi 1.12.4 (MIT), bundled unmodified with its license from the hash-pinned wheel in tools/gallery-requirements.txt. Upstream: https://github.com/sigma67/ytmusicapi ; https://pypi.org/project/ytmusicapi/1.12.4/. No account, authentication token or private library data is required for public catalogue search. The interface is unofficial and may change.
 
