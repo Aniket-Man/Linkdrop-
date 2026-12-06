@@ -15,11 +15,20 @@ import java.util.concurrent.*;
 public class TransferService extends Service {
     private final ExecutorService worker=Executors.newFixedThreadPool(Pipeline.capacity(5));
     private final Pipeline pipeline=new Pipeline();
+    private final ConnectionBudget connections=new ConnectionBudget();
+    private final Set<String> directRateLimits=new HashSet<>();
+    private final Set<String> networkStarted=new HashSet<>();
     private final ExecutorService metadata=Executors.newFixedThreadPool(3);
     private final Semaphore lyricsSlots=new Semaphore(3,true);
     private final Map<String,Engine.Task> active=new LinkedHashMap<>();
     private volatile boolean stopping;
     private final Handler main=new Handler(Looper.getMainLooper());
+    private final Runnable reevaluate=this::schedule;
+    private android.net.ConnectivityManager connectivity;
+    private final android.net.ConnectivityManager.NetworkCallback networkChanges=new android.net.ConnectivityManager.NetworkCallback(){
+        @Override public void onCapabilitiesChanged(android.net.Network network,android.net.NetworkCapabilities caps){main.post(reevaluate);}
+        @Override public void onLost(android.net.Network network){main.post(reevaluate);}
+    };
     private static final int NOTIFY=51;
     private static final String CHANNEL="transfers", COMPLETE="download-complete";
     private int lastStart;
@@ -28,6 +37,8 @@ public class TransferService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         Transfers.init(this);
+        connectivity=getSystemService(android.net.ConnectivityManager.class);
+        if(connectivity!=null)try{connectivity.registerDefaultNetworkCallback(networkChanges);}catch(RuntimeException ignored){}
         NotificationChannel ch=new NotificationChannel(CHANNEL,"Downloads",NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(ch);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(COMPLETE,"Completed downloads",NotificationManager.IMPORTANCE_DEFAULT));
@@ -44,34 +55,49 @@ public class TransferService extends Service {
         // Individual cancellation is handled in the persistent download list.
         return b.build();
     }
-    private void completion(String id,String title,boolean audio){
+    private void completion(String id,String title,String fileType){
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
         Intent open=new Intent(this,MainActivity.class).setAction("app.linkdrop.DOWNLOADS").putExtra("jobId",id).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Notification n=new Notification.Builder(this,COMPLETE).setSmallIcon(R.drawable.notify).setContentTitle("Download complete")
-            .setContentText(title).setStyle(new Notification.BigTextStyle().bigText(title+" · "+(audio?"Audio":"Video")+" saved to Downloads/Linkdrop"))
+            .setContentText(title).setStyle(new Notification.BigTextStyle().bigText(title+" · "+fileType+" saved to Downloads/Linkdrop"))
             .setAutoCancel(true).setContentIntent(pending(open,id.hashCode(),false)).setColor(0xff31584c).build();
         getSystemService(NotificationManager.class).notify(id,52,n);
     }
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         lastStart=startId;
+        DownloadReadyJob.foreground(true);
         startForeground(NOTIFY,notice("Linkdrop","Preparing downloads",-1),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         if(intent!=null&&"cancel".equals(intent.getAction()))cancel(intent.getStringExtra("id"));
+        if(intent!=null&&"pause".equals(intent.getAction()))pauseDirect(intent.getStringExtra("id"));
         schedule();
         return START_NOT_STICKY;
     }
     private synchronized void cancel(String id) {
         JSONObject j=id==null?null:Transfers.get(id);if(j==null)return;
         String state=j.optString("state");
-        if(!state.equals("active")&&!state.equals("queued"))return;
+        boolean direct=DirectDownload.isJob(j);
+        if(!state.equals("active")&&!state.equals("queued")&&!(direct&&(state.equals("paused")||state.equals("pausing"))))return;
         if(!j.optString("uri").isEmpty()){
             try(android.database.Cursor c=getContentResolver().query(Uri.parse(j.optString("uri")),new String[]{MediaStore.Downloads.IS_PENDING},null,null,null)){
                 if(c!=null&&c.moveToFirst()&&c.getInt(0)==0)return;
             }catch(Exception ignored){}
         }
         Engine.Task t=active.get(id);
-        if(t==null){Transfers.state(this,id,"canceled","Download canceled.");Engine.remove(new File(new File(getCacheDir(),"jobs"),id));return;}
+        if(t==null&&DownloadReadyJob.stopTransfer(this,id,false))return;
+        if(t==null){Transfers.state(this,id,"canceled","Download canceled.");Engine.remove(direct?DirectDownload.directory(this,id):new File(new File(getCacheDir(),"jobs"),id));return;}
         Transfers.state(this,id,"canceling","Stopping download and removing unfinished files…");
         t.cancel();
+    }
+    private synchronized void pauseDirect(String id){
+        JSONObject job=id==null?null:Transfers.get(id);
+        if(!DirectDownload.isJob(job))return;
+        String state=job.optString("state");
+        Engine.Task task=active.get(id);
+        if("queued".equals(state)){Transfers.state(this,id,"paused","Download paused.");return;}
+        if(task==null){DownloadReadyJob.stopTransfer(this,id,true);return;}
+        if(!"active".equals(state))return;
+        Transfers.state(this,id,"pausing","Pausing download…");
+        task.cancel();
     }
     private int slots(){
         int preferred=getSharedPreferences("settings",0).getInt("parallel",5);
@@ -86,16 +112,28 @@ public class TransferService extends Service {
         return TurboPolicy.jobLimit(preferred,kbps,pm!=null&&pm.isPowerSaveMode(),am!=null&&am.isLowRamDevice(),pm==null?0:pm.getCurrentThermalStatus());
     }
     private synchronized void schedule(){
-        if(stopping)return;
+        if(stopping||lastStart==0)return;
+        main.removeCallbacks(reevaluate);
+        if(DownloadReadyJob.hasWorkers()){main.postDelayed(reevaluate,400);return;}
+        boolean wifi=DownloadReadyJob.wifi(this)!=null;
         while(active.size()<Pipeline.capacity(slots())){
-            JSONObject j=Transfers.claim(this,active.keySet());if(j==null)break;
+            JSONObject j=Transfers.claim(this,active.keySet(),wifi);if(j==null)break;
             String id=j.optString("id");Engine.Task operation=new Engine.Task();pipeline.register(id);active.put(id,operation);
             worker.submit(()->{operation.bindRunner();try{runJob(j,operation);}finally{
                 operation.unbindRunner();pipeline.remove(id);Thread.interrupted();
-                main.post(()->{synchronized(this){active.remove(id);if("canceling".equals(j.optString("state")))Transfers.state(this,id,"canceled","Download canceled.");schedule();}});
+                main.post(()->{synchronized(this){active.remove(id);networkStarted.remove(id);if("canceling".equals(j.optString("state")))Transfers.state(this,id,"canceled","Download canceled.");schedule();}});
             }});
         }
-        if(active.isEmpty()&&!Transfers.hasQueued()){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(lastStart);}
+        if(active.isEmpty()){
+            DownloadReadyJob.foreground(false);
+            DownloadReadyJob.schedule(this);
+            stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(lastStart);
+        }else{
+            long wake=Transfers.directWakeTime(false);
+            if(wifi)wake=Math.min(wake,Transfers.directWakeTime(true));
+            long delay=wake-System.currentTimeMillis();
+            if(wake!=Long.MAX_VALUE&&delay>0)main.postDelayed(reevaluate,delay);
+        }
     }
     private synchronized void update(String id,String title,String stage,int pct,boolean force){update(id,title,stage,pct,force,"","","");}
     private synchronized void update(String id,String title,String stage,int pct,boolean force,String speed,String downloaded,String eta) {
@@ -123,7 +161,7 @@ public class TransferService extends Service {
     // Called with service lock held, so cancellation, queue claims and rate-limit handling cannot race.
     private void stopPendingAfterRateLimit(String current){
         Transfers.failQueuedForRateLimit(this);
-        for(String id:pipeline.blockPending()){
+        for(String id:pipeline.blockPending(id->!DirectDownload.isJob(Transfers.get(id)),networkStarted::contains)){
             if(id.equals(current))continue;
             JSONObject job=Transfers.get(id);Engine.Task task=active.get(id);
             if(job!=null&&task!=null&&"active".equals(job.optString("state"))){
@@ -132,7 +170,7 @@ public class TransferService extends Service {
             }
         }
     }
-    private int fragmentWorkers() {
+    private int networkConnections(boolean fragments) {
         try {
             android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
             android.net.Network network=cm==null?null:cm.getActiveNetwork();
@@ -141,11 +179,86 @@ public class TransferService extends Service {
             int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
             PowerManager pm=getSystemService(PowerManager.class);
             ActivityManager am=getSystemService(ActivityManager.class);
-            return FragmentPolicy.workers(unmetered,kbps,pm!=null&&pm.isPowerSaveMode(),am!=null&&am.isLowRamDevice(),pm==null?0:pm.getCurrentThermalStatus());
+            boolean saver=pm!=null&&pm.isPowerSaveMode(), lowRam=am!=null&&am.isLowRamDevice();
+            int thermal=pm==null?0:pm.getCurrentThermalStatus();
+            return fragments?FragmentPolicy.workers(unmetered,kbps,saver,lowRam,thermal)
+                :TurboPolicy.connectionCap(unmetered,kbps,saver,lowRam,thermal);
         } catch(RuntimeException e) {return 2;}
+    }
+    private int reserveConnections(String id,int requested,Engine.Task task)throws Exception{
+        while(true){
+            task.check();
+            connections.limit(networkConnections(false));
+            int granted=connections.acquire(id,requested);
+            if(granted>0){
+                synchronized(this){
+                    task.check();
+                    if(pipeline.blocked(id))throw new IOException("Download not attempted after service rate limit. Retry later. (LD-RATE)");
+                    networkStarted.add(id);
+                }
+                return granted;
+            }
+            Thread.sleep(150);
+        }
+    }
+    private void runDirect(JSONObject job,Engine.Task operation){
+        String id=job.optString("id"),title=job.optString("title");
+        String host=job.optString("channel").toLowerCase(Locale.ROOT);
+        File folder=DirectDownload.directory(this,id);
+        boolean preserve=false;
+        DownloadStats stats=new DownloadStats(SystemClock.elapsedRealtime());
+        try{
+            enterStage(id,title,operation,Pipeline.Stage.DOWNLOAD,"Waiting for download slot");
+            JSONObject option=job.getJSONObject("option");
+            int desired=Engine.hasAria(this)&&option.optInt("limitKib")==0?Math.max(1,TurboPolicy.MAX_CONNECTIONS/activeCount()):1;
+            int budget=reserveConnections(id,desired,operation);
+            synchronized(this){
+                if(directRateLimits.contains(host))throw new IOException(DirectDownload.failure("rate"));
+            }
+            if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create the download folder.");
+            update(id,title,"Downloading file",-1,true);
+            android.net.Network wifi=DirectDownload.wifiOnly(job)?DownloadReadyJob.wifi(this):null;
+            if(DirectDownload.wifiOnly(job)&&wifi==null)throw new IOException(DirectDownload.failure("wifi"));
+            long network=wifi==null?0:wifi.getNetworkHandle();
+            JSONObject result=Engine.downloadDirect(this,operation,job.getString("url"),folder,
+                    option.optString("sha256"),option.optInt("limitKib")*1024,budget,network,(bytes,total,engine)->{
+                stats.restore(bytes);
+                stats.sample("direct",bytes,total,0,-1,SystemClock.elapsedRealtime());
+                update(id,title,"Downloading file · "+engine,total>0?(int)Math.min(100,bytes*100.0/total):-1,
+                        false,stats.speed(),stats.downloaded(),stats.eta());
+            });
+            connections.release(id);
+            File file=new File(folder,"data.part");
+            if(!file.isFile())throw new IOException("The downloaded file could not be finalized.");
+            stats.transferred(file.length(),SystemClock.elapsedRealtime());
+            enterStage(id,title,operation,Pipeline.Stage.FINISH,"Waiting to save file");
+            update(id,title,"Saving to Downloads",-1,true);
+            String filename=DirectDownload.save(this,job,operation,file,result,stats);
+            try{completion(id,filename,"File");}catch(RuntimeException ignored){}
+        }catch(Exception ex){
+            synchronized(this){
+                String state=job.optString("state");
+                if("pausing".equals(state)){
+                    preserve=true;
+                    Transfers.state(this,id,"paused","Download paused. It will resume if the server supports it.");
+                }else if("active".equals(state)){
+                    String reason=ex instanceof IOException&&ex.getMessage()!=null?ex.getMessage():"File download interrupted.";
+                    boolean waitWifi=DirectDownload.wifiOnly(job)&&DownloadReadyJob.wifi(this)==null;
+                    preserve=stopping||waitWifi||reason.contains("(LD-NETWORK)");
+                    Transfers.state(this,id,stopping||waitWifi?"queued":"failed",
+                        waitWifi?"Waiting for Wi-Fi.":stopping?"Interrupted; will continue if supported.":reason);
+                    if(reason.contains("(LD-RATE)"))directRateLimits.add(host);
+                }
+            }
+        }finally{
+            connections.release(id);
+            Thread.interrupted();
+            if(!preserve||!DirectDownload.hasPartial(folder))Engine.remove(folder);
+        }
     }
     private static String stat(String[] fields,int i){if(i>=fields.length)return "";String v=fields[i].trim();return v.equals("NA")||v.equals("Unknown")?"":v;}
     private void runJob(JSONObject j,Engine.Task operation) {
+        if(DirectDownload.isJob(j)){runDirect(j,operation);return;}
         String id=j.optString("id"),title=j.optString("title");
         File folder=new File(new File(getCacheDir(),"jobs"),id);
         Uri pending=null; String warning=""; boolean originalFallback=false;boolean keepPartial=false;
@@ -161,11 +274,13 @@ public class TransferService extends Service {
             File socialFile=null;
             if(social){
                 enterStage(id,title,operation,Pipeline.Stage.DOWNLOAD,"Waiting for download slot");
+                reserveConnections(id,1,operation);
                 update(id,title,"Downloading media",-1,true);
                 socialFile=Social.download(this,operation,j.getString("url"),o,folder,(bytes,total)->{
                     stats.sample(o.optString("selector"),bytes,total,0,-1,SystemClock.elapsedRealtime());
                     update(id,title,"Downloading media",total>0?(int)Math.min(100,bytes*100/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());
                 });
+                connections.release(id);
             }
             List<String> args=new ArrayList<>(Arrays.asList("--newline","--progress","--no-simulate","--no-warnings",
                 "--progress-template","download:LD|%(progress._percent_str)s|%(info.vcodec)s|%(progress._speed_str)s|%(progress._downloaded_bytes_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes,progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(info.format_id)s","--print","post_process:LD_PROCESS %(id)s",
@@ -202,7 +317,17 @@ public class TransferService extends Service {
                 enterStage(id,title,operation,Pipeline.Stage.DOWNLOAD,"Waiting for download slot");
                 update(id,title,video?"Downloading video":"Downloading audio",-1,true);
             }
-            int fragments=Math.max(1,Math.min(3,fragmentWorkers()/activeCount()));
+            boolean resumable=!social&&!music&&ResumeFiles.eligible(source,o.optString("selector"),o.optString("mode"));
+            boolean resuming=resumable&&ResumeFiles.prepare(folder,source,o.optString("selector"));
+            String fresh=music||resuming?null:Engine.freshInfo(source);
+            String expectedExt=o.optString("ext");
+            JSONObject exact=!social&&!music&&!split&&(video||"audio".equals(o.optString("mode")))&&Engine.hasAria(this)
+                ?Engine.ariaMediaFormat(fresh,o.optString("selector"),expectedExt):null;
+            int target=Math.max(1,Math.min(3,networkConnections(true)/activeCount()));
+            int requested=exact==null?target:Math.max(target,TurboPolicy.initialConnections(
+                exact.optLong("media_size"),true,networkConnections(false),activeCount()));
+            int granted=social?1:reserveConnections(id,requested,operation);
+            int fragments=Math.min(granted,target);
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
             Engine.Line listener=line -> {
@@ -216,11 +341,16 @@ public class TransferService extends Service {
                     update(id,title,split?"Merging video and audio":"Finishing media",-1,true);
                 }
             };
-            boolean resumable=!social&&!music&&ResumeFiles.eligible(source,o.optString("selector"),o.optString("mode"));
-            boolean resuming=resumable&&ResumeFiles.prepare(folder,source,o.optString("selector"));
             if(resumable)args.add("--continue");
-            String fresh=music||resuming?null:Engine.freshInfo(source);
             boolean completed=social;
+            if(exact!=null&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
+                stats.sample("aria media",bytes,total,0,-1,SystemClock.elapsedRealtime());
+                update(id,title,(video?"Downloading video":"Downloading audio")+" · "+engine,
+                    total>0?(int)Math.min(100,bytes*100.0/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());
+            })){
+                java.nio.file.Files.move(new File(folder,"data.part").toPath(),new File(folder,"media."+expectedExt).toPath());
+                completed=true;
+            }
             if(!completed&&!social&&fresh!=null){
                 File info=new File(folder,"lookup.json");
                 try {
@@ -248,6 +378,7 @@ public class TransferService extends Service {
                     }
                 }
             }
+            connections.release(id);
             operation.check();
             File[] outputs=folder.listFiles(f -> f.isFile()&&f.getName().matches("media\\.[A-Za-z0-9]{1,8}")&&f.length()>0);
             if (!social&&(outputs==null||outputs.length!=1)) throw new IOException("The media file could not be finalized.");
@@ -360,7 +491,7 @@ public class TransferService extends Service {
             Transfers.assets(this,id,report);
             if(music&&o.optString("manualSource").isEmpty())Music.rememberDownloaded(this,track,source);
             Transfers.state(this,id,"done",warning.trim());
-            try{completion(id,title,audio);}catch(RuntimeException ignored){/* Notification failure cannot invalidate a saved download. */}
+            try{completion(id,title,image?"Image":audio?"Audio":"Video");}catch(RuntimeException ignored){/* Notification failure cannot invalidate a saved download. */}
         } catch(Exception e) {
             synchronized(this) {
                 if("active".equals(j.optString("state"))){
@@ -378,6 +509,7 @@ public class TransferService extends Service {
                 }
             }
         } finally {
+            connections.release(id);
             // Cancellation interrupts the worker to unblock waits; clear that flag before cleanup.
             Thread.interrupted();
             if(pending!=null) {
@@ -398,6 +530,11 @@ public class TransferService extends Service {
     }
     private synchronized void stopTasks(){stopping=true;for(Engine.Task t:active.values())t.cancel();}
     @Override public void onTimeout(int startId,int fgsType) {stopTasks();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
-    @Override public void onDestroy(){stopTasks();worker.shutdownNow();metadata.shutdownNow();super.onDestroy();}
+    @Override public void onDestroy(){
+        stopTasks();main.removeCallbacks(reevaluate);
+        DownloadReadyJob.foreground(false);
+        if(connectivity!=null)try{connectivity.unregisterNetworkCallback(networkChanges);}catch(RuntimeException ignored){}
+        worker.shutdownNow();metadata.shutdownNow();super.onDestroy();
+    }
     @Override public IBinder onBind(Intent intent){return null;}
 }

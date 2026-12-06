@@ -14,15 +14,34 @@
 <div class="hero-text"><h1>Save from<br><em>your link.</em></h1><p>Paste or share a link from your favorite platform.</p></div>
 </div>
 <form id="linkform" class="linkbox">
-<label for="link">Media link</label>
-<div class="inputrow"><span data-icon="link" aria-hidden="true"></span><input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste a media link" enterkeyhint="go"><button id="paste" type="button" class="paste">Paste</button></div>
-<button id="analyze" type="submit" class="primary"><span>Find formats</span><i data-icon="arrow"></i></button>
-</form>
+<label for="link">Media or file link</label>
+<div class="inputrow"><span data-icon="link" aria-hidden="true"></span><input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Paste a media or direct file link" enterkeyhint="go"><button id="paste" type="button" class="paste">Paste</button></div>
+<button id="analyze" type="submit" class="primary"><span>Check link</span><i data-icon="arrow"></i></button>
+<button type="button" class="textbtn" id="openBulkDirect">Add file links in bulk</button></form>
 <div id="lookup" hidden>
 <div class="sectionhead"><button class="back" id="change" type="button"><i data-icon="left"></i>Change link</button></div>
 <div id="loading" class="feedback" hidden><span class="spinner"></span><h2>Finding formats…</h2><p>Checking available media.</p></div>
 <div id="error" class="feedback" role="alert" hidden><span class="tile warning" data-icon="info"></span><h2>Couldn’t load formats</h2><p id="errText"></p><button class="smallbtn" id="tryLookup">Try again</button></div>
-<div id="socialResult" hidden></div><div id="result" hidden>
+<div id="bulkDirectResult" class="feedback" hidden>
+<h2>Add direct file links</h2><label for="bulkDirectLinks">One public HTTP(S) file URL per line</label>
+<textarea id="bulkDirectLinks" rows="7" spellcheck="false" autocomplete="off" autocapitalize="none"></textarea>
+<label><input id="bulkWifi" type="checkbox"> Wi-Fi only</label>
+<label for="bulkWhen">Start time (optional)</label><input id="bulkWhen" type="datetime-local">
+<p id="bulkDirectError" role="alert" hidden></p>
+<button id="queueBulkDirect" type="button" class="primary">Queue files<i data-icon="down"></i></button>
+</div>
+<div id="directResult" class="feedback" hidden>
+<span class="tile" data-icon="folder" aria-hidden="true"></span><h2 id="directName"></h2><p id="directHost"></p>
+<p id="directCleartext" hidden>This link uses unencrypted HTTP.</p>
+<label for="directChecksum">Expected SHA-256 (optional)</label>
+<div class="inputrow"><input id="directChecksum" type="text" maxlength="64" spellcheck="false" autocomplete="off" autocapitalize="none"></div>
+<label for="directSpeed">Speed limit</label>
+<select id="directSpeed" class="option"><option value="0">Unlimited</option><option value="256">256 KiB/s</option><option value="1024">1 MiB/s</option><option value="4096">4 MiB/s</option></select>
+<label><input id="directWifi" type="checkbox"> Wi-Fi only</label>
+<label for="directWhen">Start time (optional)</label><input id="directWhen" type="datetime-local">
+<p id="directError" role="alert" hidden></p>
+<button id="directDownload" type="button" class="primary">Download file<i data-icon="down"></i></button>
+</div><div id="socialResult" hidden></div><div id="result" hidden>
 <img id="sourceBrand" class="source-brand" alt="" hidden><div class="media-card"><div class="thumb"><span data-icon="video"></span><img id="thumb" alt="" hidden></div><div><h1 id="videoTitle"></h1><p id="metadata"></p></div></div>
 <div class="sectionhead"><h2>Choose a format</h2></div>
 <div class="switch" role="group" aria-label="Download type"><button id="videoMode" aria-pressed="true"><i data-icon="video"></i>Video</button><button id="audioMode" aria-pressed="false"><i data-icon="audio"></i>Audio</button></div>

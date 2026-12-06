@@ -37,9 +37,9 @@ def browse(yt, key, kind):
                     track["artists"] = data.get("artists") or []
                 if not track.get("album"):
                     track["album"] = {"name": data.get("title") or ""}
-        return normalize(tracks, limit=100)
+        return normalize(tracks, limit=None)
     if kind == "playlist":
-        return normalize(yt.get_playlist(key[2:] if key.startswith("VL") else key, limit=100).get("tracks") or [], limit=100)
+        return normalize(yt.get_playlist(key[2:] if key.startswith("VL") else key, limit=None).get("tracks") or [], limit=None)
     data = yt.get_artist(key)
     def section(name):
         value = data.get(name) or {}
@@ -78,7 +78,7 @@ def normalize(items, limit=20):
                            album=str(album.get("name") or "")[:400],
                            duration=max(0, min(int(duration), 86400)), kind="song"))
         seen.add(video_id)
-        if len(result) >= limit:
+        if limit is not None and len(result) >= limit:
             break
     return result
 

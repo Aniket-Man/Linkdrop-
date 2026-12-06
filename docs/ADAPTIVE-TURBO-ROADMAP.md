@@ -4,13 +4,26 @@ Base: published v2.0.0. Work stays on a development branch; never auto-publish a
 
 1. Explore Music: cream/forest/lime redesign; live public catalogue shelves and mixed search; debounce and stale-request protection; artist/album/playlist browsing; select listed tracks and queue audio through native validation; preserve the existing media quality flow and navigation.
 2. Pure adaptive policy: bounded shared connection budget, conservative small-file single connection, gradual throughput-driven changes, thermal/battery/RAM/storage limits, explicit rate-limit stop. Unit tests and deterministic simulation before native integration.
-3. Native aria2 on a separate non-release branch: hash-pinned official ARM64 binary, corresponding-source/licensing review, secured private local controller, lifecycle and cancellation tests. Validate device ABI/TLS and process cleanup before promotion.
+3. Native aria2 on a separate non-release branch: hash-pinned ARM64 candidate with 16 KB alignment, corresponding-source/licensing review, secured private local controller, lifecycle and cancellation tests. Validate device ABI/TLS and process cleanup before promotion.
 4. Hybrid routing: exact compatible direct HTTP(S) representation -> aria2, unsupported/fragmented -> yt-dlp/native HTTP. Independent media streams/files may overlap; do not combine arbitrary byte ranges from different engines. Bound total jobs/connections and preserve download pipeline. No automatic fallback to bypass access restrictions, verification or 429.
 5. Universal downloads: strict validated HTTP(S) links, safe filenames, content-type/size detection, storage preflight, persistent queue, pause/resume only with proven representation identity, optional SHA-256. Preserve media link routing and existing app features.
 6. UI: queue progress, engine info, priorities, speed limits, Wi-Fi-only, bulk URL import, safe browser sharing; scheduled work subject to Android limits. Browser login/session support requires explicit consent and scoped data handling.
 7. Optional FTP/SFTP, Metalink, torrents/magnets only after native capability, security, storage, legal/licensing and network tests. No unrestricted arbitrary protocol handling.
 8. Benchmark 10/50/100 authorized songs and large direct test files on real Android hardware; compare identical inputs against v2.0.0; stress cancellation, interruption, range support, invalid URLs, low storage, thermal pressure, rate limits, app restart and integrity. Release only after sign-off, original guide asset check, regression tests, compatible signature and update manifest.
 
-Status: step 1 implemented on development candidate. Step 2 adds tested engine-independent policy and shared connection leases; existing scheduler uses the preserved job-limit rules. Throughput-driven connection targets are not yet wired to native aria2; no runtime accelerator is present. No performance claim until measured.
+## v2.1.0 candidate
 
-Universal-download groundwork: strict public HTTP(S) URL syntax, safe filename sanitization, exact Content-Range validation and strong ETag identity checks are implemented with unit tests. These are helpers only; they are not a complete transport or public URL safety boundary, and the main link handler is not yet wired to general files. A later transport must resolve and validate public addresses on every redirect, enforce certificate validation, cap resources, and avoid leaking tokens.
+- Bulk file import and Explore no longer reject a batch based on a 100-item count. Explore asks YouTube Music for all exposed playlist pages and sends results to the WebView in pages. Spotify queues the playable tracks exposed by the public preview.
+- The Android candidate packages the 16 KB-aligned ARM64 aria2 build explicitly. The native engine receives only a short-lived loopback URL. LinkDrop owns public address validation, outbound TLS, redirects, ETags and exact Content-Range validation. Compatible direct files and exact single-format cached YouTube entries may use this route. Unavailable range support and unsupported formats use the existing HTTP or yt-dlp paths. Authorization failures, 429 and changed file representations stop the transfer.
+- Direct file jobs accept a Wi-Fi-only setting and a start time. An active foreground queue starts eligible jobs. When the app is closed, a persisted JobScheduler job transfers due files under Android's network and background execution constraints. Android may defer the scheduled time or stop a running job. The queue preserves verified partials when a job is interrupted.
+- FTP/SFTP, Metalink and torrents remain optional. The HTTP range gateway and the packaged build do not provide those handlers. Each would require a transport, Android verification and its own licensing review before inclusion.
+- Java, transport and mobile browser regressions are run separately from physical-device testing. The candidate still needs an ARM64 Android launch and transfer smoke test, real 10/50/100-track runs and a large-file benchmark before promotion to main. The 2.1.0 release workflow builds from a version bump on main and verifies the previous signing certificate before publishing.
+
+To build the native candidate independently, run the lab script with the extracted NDK and an output directory.
+
+```bash
+tools/build_aria2_lab.sh /path/to/android-ndk-r30 build/aria2-lab
+python3 tools/build.py --aria2-candidate build/aria2-lab --output build/Linkdrop-2.1.0-arm64.apk
+```
+
+The NDK r30 Linux archive used for this build matched the SHA-1 published by Android. [Android NDK downloads](https://developer.android.com/ndk/downloads) · [aria2 1.37.0 source and releases](https://github.com/aria2/aria2/releases/tag/release-1.37.0)

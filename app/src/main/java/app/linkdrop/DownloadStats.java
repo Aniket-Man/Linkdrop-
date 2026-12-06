@@ -2,18 +2,20 @@ package app.linkdrop;
 import java.util.Locale;
 final class DownloadStats {
     private long start, transferStart=-1, transferEnd=-1, bytes, previousBytes, partBytes, total;
+    private long restored;
     private String part="";
     private double speed;
     private long eta=-1;
     DownloadStats(long start){this.start=start;}
     static long number(String s){try{double d=Double.parseDouble(s);return Double.isFinite(d)&&d>=0&&d<Long.MAX_VALUE?(long)d:-1;}catch(Exception e){return -1;}}
+    synchronized void restore(long count){if(transferStart<0)restored=Math.max(0,count);}
     synchronized void sample(String stream,long count,long expected,double rate,long seconds,long now){
         if(transferStart<0)transferStart=now;
         if(!stream.equals(part)){previousBytes+=partBytes;partBytes=0;part=stream;}
         if(count>=0)partBytes=Math.max(partBytes,count);
         bytes=previousBytes+partBytes;total=expected>=partBytes&&expected>0?previousBytes+expected:0;
         if(rate>0&&Double.isFinite(rate))speed=rate;
-        else if(bytes>0&&now>transferStart) speed=bytes*1000.0/(now-transferStart);
+        else if(bytes>restored&&now>transferStart) speed=(bytes-restored)*1000.0/(now-transferStart);
         eta=seconds>=0?seconds:(total>bytes&&speed>0?(long)Math.ceil((total-bytes)/speed):-1);
         transferEnd=now;
     }
@@ -28,6 +30,6 @@ final class DownloadStats {
     synchronized String downloaded(){return bytes>0?size(bytes)+(total>bytes?" / "+size(total):""):"";}
     synchronized String speed(){return speed>0?size((long)speed)+"/s":"";}
     synchronized String eta(){return time(eta);}
-    synchronized String average(){return bytes>0&&transferEnd>transferStart?size((long)(bytes*1000.0/(transferEnd-transferStart)))+"/s":"";}
+    synchronized String average(){return bytes>restored&&transferEnd>transferStart?size((long)((bytes-restored)*1000.0/(transferEnd-transferStart)))+"/s":"";}
     synchronized String elapsed(long now){return time(Math.max(0,(now-start)/1000));}
 }

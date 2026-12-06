@@ -130,7 +130,7 @@ final class Music {
             }
         }else if(e!=null){
             JSONArray items=e.optJSONArray("trackList");
-            if(items!=null)for(int i=0;i<Math.min(items.length(),500);i++){
+            if(items!=null)for(int i=0;i<items.length();i++){
                 JSONObject item=items.optJSONObject(i);if(item==null||!item.optBoolean("isPlayable",true))continue;
                 JSONObject t=track(item);if(t!=null)tracks.put(t);
             }

@@ -22,6 +22,10 @@ jobs:
           python3 tests/test_no_cooldown.py
           python3 tests/test_parallel_fallback.py
           python3 tests/test_music_catalogue.py
+          python3 tests/test_direct_download.py
+          sudo apt-get update -qq
+          sudo apt-get install -y aria2
+          python3 tests/test_direct_acceleration.py
           python3 -m py_compile tools/build.py app/src/main/assets/music_catalogue.py
           for f in app/src/main/assets/{app,status,social}.js; do node --check "$f"; done
       - name: Existing and new mobile UI checks
