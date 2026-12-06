@@ -76,17 +76,14 @@ public class TransferService extends Service {
     private int slots(){
         int preferred=getSharedPreferences("settings",0).getInt("parallel",5);
         PowerManager pm=getSystemService(PowerManager.class);ActivityManager am=getSystemService(ActivityManager.class);
-        if((pm!=null&&(pm.isPowerSaveMode()||pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE))||(am!=null&&am.isLowRamDevice()))return 1;
-        int limit=Math.max(1,Math.min(5,preferred));
+        int kbps=0;
         try{
             android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
             android.net.Network network=cm==null?null:cm.getActiveNetwork();
             android.net.NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
-            int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
-            if(kbps>0&&kbps<1500)limit=Math.min(limit,2);
-            else if(kbps>0&&kbps<5000)limit=Math.min(limit,3);
+            kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
         }catch(RuntimeException ignored){}
-        return limit;
+        return TurboPolicy.jobLimit(preferred,kbps,pm!=null&&pm.isPowerSaveMode(),am!=null&&am.isLowRamDevice(),pm==null?0:pm.getCurrentThermalStatus());
     }
     private synchronized void schedule(){
         if(stopping)return;
