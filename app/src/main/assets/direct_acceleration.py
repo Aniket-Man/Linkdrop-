@@ -199,7 +199,7 @@ class GatewayRequest(http.server.BaseHTTPRequestHandler):
             self.server.admission.leave()
 
 
-def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None):
+def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None, media=False, yt_dlp=""):
     headers = {"Accept-Encoding": "identity", "User-Agent": "LinkDrop Direct", "Connection": "close"}
     if media_headers:
         headers.update(media_headers)
@@ -214,14 +214,14 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         if not value or not ETAG.fullmatch(etag) or length(response) not in (-1, 1):
             return None
         total = int(value[1])
-        if not 2 * 1024**2 <= total <= MAX_SIZE or expected_size and total != expected_size:
+        if not (1 if media else 2 * 1024**2) <= total <= MAX_SIZE or expected_size and total != expected_size:
             return None
         details = info(response, final)
         if shutil.disk_usage(folder).free < total * 2 + RESERVE:
             raise Failure("storage")
         maximum = min(maximum, 1 if total < 10 * 1024**2 else 2 if total < 50 * 1024**2 else 4 if total < 250 * 1024**2
                       else 6 if total < 1024**3 else 8)
-        if maximum < 2:
+        if maximum < (1 if media else 2):
             return None
     finally:
         connection.close()
@@ -262,6 +262,15 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
             "http://127.0.0.1:" + str(gateway.server_port) + gateway.token,
         ]
         env = {key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")}
+        # The upstream builder receives exclusively a private loopback URL.
+        cookies = folder / "external-empty.cookies"
+        if media and yt_dlp:
+            try:
+                options = upstream_aria_options(yt_dlp, executable, output, maximum, resume,
+                                                options[-1], cookies)
+            except (ImportError, AttributeError, TypeError, ValueError, OSError):
+                # Preserve compatibility if the pinned upstream API changes.
+                pass
         try:
             process = subprocess.Popen(options, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, env=env, preexec_fn=stop_with_parent)
@@ -303,9 +312,39 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         if thread:
             gateway.shutdown()
         gateway.server_close()
+        (folder / "external-empty.cookies").unlink(missing_ok=True)
         if not keep:
             checkpoint.unlink(missing_ok=True)
             control.unlink(missing_ok=True)
+
+
+def upstream_aria_options(archive, executable, output, maximum, resume, local_url, cookies):
+    """Pinned yt-dlp command builder, never an origin URL or authenticated cookies."""
+    if not re.fullmatch(r"http://127\.0\.0\.1:\d+/[A-Za-z0-9_-]+", local_url):
+        raise ValueError("local gateway URL required")
+    sys.path.insert(0, archive)
+    try:
+        from yt_dlp import YoutubeDL
+        from yt_dlp.downloader.external import Aria2cFD
+        with YoutubeDL({"quiet": True, "no_warnings": True, "noprogress": True}) as ydl:
+            flags = ["--max-connection-per-server=" + str(maximum), "--split=" + str(maximum),
+                     "--max-concurrent-downloads=1", "--min-split-size=1M",
+                     "--enable-rpc=false", "--no-netrc=true", "--all-proxy=",
+                     "--http-accept-gzip=false", "--max-tries=1", "--connect-timeout=10",
+                     "--timeout=20", "--continue=" + ("true" if resume else "false"),
+                     "--auto-save-interval=1", "--check-certificate=true"]
+            params = {"quiet": True, "noprogress": True, "continuedl": True,
+                      "external_downloader_args": {"aria2c": flags}}
+            fd = Aria2cFD(ydl, params)
+            fd.exe = executable
+            cookies.write_text("# Netscape HTTP Cookie File\n", encoding="ascii")
+            fd._write_cookies = lambda: str(cookies)
+            cmd = fd._make_cmd(str(output), {"url": local_url, "protocol": "http"})
+            if cmd[0] != executable or cmd[-1] != local_url:
+                raise ValueError("unexpected upstream command")
+            return cmd
+    finally:
+        sys.path.remove(archive)
 
 
 def discard_acceleration(folder):

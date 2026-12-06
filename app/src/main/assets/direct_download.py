@@ -310,12 +310,13 @@ def main():
                 raise Failure("wifi") from None
         ssl_context = ssl.create_default_context()
         folder = Path(args["folder"])
-        if args.get("media_size"):
+        if args.get("media") or args.get("media_size"):
             try:
                 done = accelerate(args["url"], folder, ssl_context, send, args["aria"],
-                                  args["connections"], args["media_size"], args.get("headers"))
+                                  args["connections"], args.get("media_size",0), args.get("headers"),
+                                  media=True, yt_dlp=args.get("yt_dlp",""))
                 if not done:
-                    send({"done": True, "unsupported": True})
+                    send({"done": True, "unsupported": True, "reason": "server range or identity unsupported"})
                     return
                 output, size, _ = done
                 os.replace(output, folder / "data.part")

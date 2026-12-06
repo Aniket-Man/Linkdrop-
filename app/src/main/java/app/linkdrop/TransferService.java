@@ -279,9 +279,9 @@ public class TransferService extends Service {
                 done.submit(()->{
                     tasks[i].bindRunner();
                     try{
-                        files[i]=Engine.exactStream(this,tasks[i],new File(folder,i==0?"video-stream":"audio-stream"),raw,formats[i],allocations[i],(count,expected,engine)->{
+                        files[i]=Engine.exactStream(this,tasks[i],new File(folder,i==0?"video-stream":"audio-stream"),raw,formats[i],allocations[i],i==0,(count,expected,engine)->{
                             synchronized(bytes){
-                                boolean restart=count==0&&bytes[i]>0&&"yt-dlp".equals(engine)&&!engines[i].equals(engine);
+                                boolean restart=count==0&&bytes[i]>0&&engine.startsWith("yt-dlp")&&!engines[i].startsWith("yt-dlp");
                                 bytes[i]=restart?0:Math.max(bytes[i],Math.min(count,expected));engines[i]=engine;
                                 if(restart)stats.restartProgress();
                                 long sum=bytes[0]+bytes[1];
@@ -373,21 +373,29 @@ public class TransferService extends Service {
             boolean resuming=resumable&&ResumeFiles.prepare(folder,source,o.optString("selector"));
             String fresh=music||resuming?null:Engine.freshInfo(source);
             String expectedExt=o.optString("ext");
+            boolean preferVideo=video&&!social&&!music&&!resuming&&Engine.hasAria(this);
+            if(preferVideo&&fresh==null){
+                update(id,title,"Refreshing download formats",-1,true);
+                fresh=Engine.lookup(this,operation,Arrays.asList("--dump-single-json","--skip-download","--",source));
+                Engine.rememberInfo(source,fresh);
+            }
             JSONObject exact=!social&&!music&&!split&&(video||"audio".equals(o.optString("mode")))&&Engine.hasAria(this)
-                ?Engine.ariaMediaFormat(fresh,o.optString("selector"),expectedExt):null;
-            JSONObject[] pair=!social&&!music&&split&&!resuming?Engine.splitMediaFormats(fresh,o.optString("selector"),expectedExt):null;
+                ? (video?Engine.preferredVideoFormat(fresh,o.optString("selector"),expectedExt):Engine.ariaMediaFormat(fresh,o.optString("selector"),expectedExt)):null;
+            JSONObject[] pair=preferVideo&&split?Engine.splitMediaFormats(fresh,o.optString("selector"),expectedExt):null;
             int target=Math.max(1,networkConnections(true)/activeCount());
             int fair=StreamBudget.share(networkConnections(false),activeCount());
             int requested=pair!=null?Math.min(fair,Math.max(target,1+TurboPolicy.fileCap(pair[0].optLong("media_size"),true))):exact==null?Math.min(fair,target):Math.min(fair,Math.max(target,TurboPolicy.fileCap(exact.optLong("media_size"),true)));
             int granted=social?1:reserveConnections(id,requested,operation);
             int fragments=Math.min(granted,target);
+            String routeNote=video?(resuming?"resuming existing transfer":!Engine.hasAria(this)?"aria2 unavailable":split&&pair==null?"split formats not eligible":split&&granted<2?"one transfer slot":!split&&exact==null?MediaFormatPolicy.rejection(fresh,o.optString("selector"),expectedExt):""):"";
+            android.util.Log.i("LinkDropTiming","media route: "+(routeNote.isEmpty()?"eligible or native audio":routeNote)+"; budget="+granted);
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
             Engine.Line listener=line -> {
                 if(line.startsWith("LD|")) {
                     String[] f=line.split("\\|",-1); int pct=-1;
                     try {pct=Math.max(0,Math.min(100,(int)Double.parseDouble(f[1].replace("%","").trim())));} catch(Exception ignored) {}
-                    String phase=(!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video")+" · yt-dlp · up to "+fragments+" fragment workers";
+                    String phase=(!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video")+" · yt-dlp · up to "+fragments+" fragment workers"+(routeNote.isEmpty()?"":" · "+routeNote);
                     stats.sample(stat(f,10),DownloadStats.number(stat(f,6)),DownloadStats.number(stat(f,7)),DownloadStats.number(stat(f,8)),DownloadStats.number(stat(f,9)),SystemClock.elapsedRealtime());
                     update(id,title,phase,pct,false,stats.speed().isEmpty()?stat(f,3):stats.speed(),stats.downloaded().isEmpty()?stat(f,4):stats.downloaded(),stats.eta().isEmpty()?stat(f,5):stats.eta());
                 } else if (line.contains("LD_PROCESS")||line.startsWith("[Merger]")||line.startsWith("[ExtractAudio]")) {
@@ -409,7 +417,7 @@ public class TransferService extends Service {
                     stats.restartProgress();update(id,title,"Refreshing formats",-1,true);
                 }
             }
-            if(!completed&&exact!=null&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
+            if(!completed&&exact!=null&&(video||granted>1)&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
                 stats.sample("aria media",bytes,total,0,-1,SystemClock.elapsedRealtime());
                 update(id,title,(video?"Downloading video":"Downloading audio")+" · "+engine,
                     total>0?(int)Math.min(100,bytes*100.0/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());

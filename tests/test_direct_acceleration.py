@@ -107,6 +107,18 @@ class HybridTest(unittest.TestCase):
         self.assertEqual((Path(self.folder.name) / "data.part").stat().st_size, self.server.size)
 
     @unittest.skipUnless(ENGINE, "native aria2 fixture not installed")
+    def test_single_connection_media_uses_aria(self):
+        self.server.size = 1024**2
+        def pinned(host, _port):
+            return socket.create_connection(self.server.server_address, timeout=4)
+        with patch.object(worker, "pinned_socket", side_effect=pinned):
+            result=worker.accelerate("http://files.example.org/archive.bin", Path(self.folder.name),
+                ssl.create_default_context(), lambda _: None, ENGINE, 1, media=True,
+                yt_dlp=os.environ.get("LINKDROP_TEST_YTDLP",""))
+        self.assertIsNotNone(result)
+        self.assertEqual(result[0].stat().st_size, self.server.size)
+
+    @unittest.skipUnless(ENGINE, "native aria2 fixture not installed")
     def test_unsupported_ranges_fall_back_to_http(self):
         self.server.mode = "sequential"
         self.assertEqual(self.run_download()["engine"], "HTTP")

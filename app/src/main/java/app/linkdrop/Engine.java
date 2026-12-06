@@ -263,13 +263,14 @@ final class Engine {
     }
 
     static JSONObject ariaMediaFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext);}
+    static JSONObject preferredVideoFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext,true);}
     static JSONObject[] splitMediaFormats(String raw,String selector,String ext){return MediaFormatPolicy.splitMediaFormats(raw,selector,ext);}
-    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,DirectProgress progress)throws Exception{
+    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,boolean preferAria,DirectProgress progress)throws Exception{
         task.check();
         if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create stream folder.");
         String ext=format.getString("ext"),selector=format.getString("selector");long total=format.getLong("media_size");
         File file=new File(folder,"media."+ext);
-        if(connections>1&&TurboPolicy.fileCap(total,true)>1&&downloadAcceleratedMedia(ctx,task,folder,format,connections,progress)){
+        if(preferAria&&downloadAcceleratedMedia(ctx,task,folder,format,connections,progress)){
             Files.move(new File(folder,"data.part").toPath(),file.toPath());
         }else{
             progress.update(0,total,"yt-dlp");
@@ -297,8 +298,16 @@ final class Engine {
     }
 
     static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,DirectProgress progress)throws Exception {
-        if(connections<2||!hasAria(ctx))return false;
-        return !runDirect(ctx,task,folder,connections,progress,format).optBoolean("unsupported");
+        if(connections<1||!hasAria(ctx))return false;
+        JSONObject request=new JSONObject(format.toString());request.put("media",true);
+        JSONObject result=runDirect(ctx,task,folder,connections,progress,request);
+        if(result.optBoolean("unsupported")){
+            String reason=result.optString("reason","range validation or native engine unavailable");
+            android.util.Log.i("LinkDropTiming","aria2 fallback: "+reason);
+            progress.update(0,format.optLong("media_size"),"yt-dlp ("+reason+")");
+            return false;
+        }
+        return true;
     }
 
     private static JSONObject runDirect(Context ctx,Task task,File folder,int connections,DirectProgress progress,JSONObject request)throws Exception{
@@ -312,6 +321,7 @@ final class Engine {
         request.put("folder",folder.getPath());
         request.put("connections",connections);
         request.put("aria",aria.canExecute()?aria.getPath():"");
+        request.put("yt_dlp",new File(home,"yt-dlp.pyz").getPath());
         ProcessBuilder builder=new ProcessBuilder(python,"-u","-c",script).redirectError(new File("/dev/null"));
         configure(ctx,home,builder);
         Process process=builder.start();

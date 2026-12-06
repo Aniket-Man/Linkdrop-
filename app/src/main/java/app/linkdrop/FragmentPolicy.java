@@ -4,7 +4,8 @@ package app.linkdrop;
 final class FragmentPolicy {
     static int workers(boolean unmetered,int kbps,boolean batterySaver,boolean lowRam,int thermal) {
         if(thermal>=3)return 1;
-        if(batterySaver||lowRam||thermal>=2||!unmetered)return 2;
+        if(batterySaver||lowRam||thermal>=2)return 2;
+        if(!unmetered)return kbps>=50000?4:2;
         if(kbps>=50000)return 8;
         if(kbps>=10000)return 4;
         return 3;
