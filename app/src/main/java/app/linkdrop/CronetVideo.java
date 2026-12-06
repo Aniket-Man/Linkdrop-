@@ -40,6 +40,7 @@ final class CronetVideo {
             final ByteBuffer buffer=ByteBuffer.allocateDirect(256*1024);
             final byte[] block=new byte[256*1024];
             volatile long count,total,last=SystemClock.elapsedRealtime();
+            long lastReport=last;
             volatile boolean success,unsupported;
             volatile String error,label="Cronet";
             OutputStream stream;
@@ -69,8 +70,9 @@ final class CronetVideo {
                     stop(request,"Not enough storage for Cronet transfer.",false);return;
                 }
                 total=declared;String protocol=info.getNegotiatedProtocol();
-                label=protocol!=null&&(protocol.startsWith("h3")||protocol.startsWith("quic"))?"Cronet · HTTP/3":
-                    "h2".equals(protocol)?"Cronet · HTTP/2":"Cronet · HTTP/1.1";
+                label=protocol!=null&&protocol.startsWith("h3")?"Cronet · HTTP/3":
+                    protocol!=null&&protocol.startsWith("quic")?"Cronet · QUIC":
+                    "h2".equals(protocol)?"Cronet · HTTP/2":"http/1.1".equals(protocol)?"Cronet · HTTP/1.1":"Cronet";
                 stream=new BufferedOutputStream(new FileOutputStream(partial),block.length);
                 progress.update(0,total,label);last=SystemClock.elapsedRealtime();request.read(buffer);
             }
@@ -78,7 +80,7 @@ final class CronetVideo {
                 data.flip();int n=data.remaining();
                 if(count>total-n){stop(request,"Cronet response exceeded declared size.",false);return;}
                 data.get(block,0,n);stream.write(block,0,n);count+=n;
-                long now=SystemClock.elapsedRealtime();if(now-last>=500){progress.update(count,total,label);}
+                long now=SystemClock.elapsedRealtime();if(now-lastReport>=500){progress.update(count,total,label);lastReport=now;}
                 last=now;data.clear();request.read(data);
             }
             @Override public void onSucceeded(UrlRequest request,UrlResponseInfo info){

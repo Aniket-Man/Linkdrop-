@@ -320,7 +320,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
     try:
         options = [
             executable, "--no-conf=true", "--enable-rpc=false", "--no-netrc=true",
-            "--all-proxy=", --max-connection-per-server=" + str(ceiling), "--split=" + str(ceiling),
+            "--all-proxy=", "--max-connection-per-server=" + str(ceiling), "--split=" + str(ceiling),
             "--min-split-size=1M", "--max-tries=1", "--connect-timeout=10", "--timeout=20",
             "--file-allocation=none", "--allow-overwrite=false", "--auto-file-renaming=false",
             "--continue=" + ("true" if resume else "false"), "--auto-save-interval=1",
