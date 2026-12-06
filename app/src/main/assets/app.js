@@ -188,9 +188,10 @@ function drawJob(){
  const p=j.state==='done'?(j.summary||{}):(j.progress||{}),assets=j.assets||{},music=j.option.mode==='music',audio=['audio','extract','music','socialAudio'].includes(j.option.mode),phase=p.phase||'',done=j.state==='done',active=j.state==='active';
  // Use real worker milestones. Unknown durations never receive artificial percentages.
  const split=!audio&&String(j.option.selector||'').includes('+');
- const steps=j.option.platform&&j.option.mode!=='music'?['Link or local media verified','Downloading media','Saving to device']:music?['Link verified','Matching song found','Downloading audio','Converting audio format','Finding lyrics','Embedding album artwork','Embedding lyrics','Verifying saved metadata','Saving to device']:split?['Link verified','Downloading video','Downloading audio','Merging video and audio','Saving to device']:['Link verified',audio?'Downloading audio':'Downloading video','Finishing media','Saving to device'];
+ const matchFailed=music&&j.state==='failed'&&String(j.message||'').includes('(LD-MATCH)'),fallback=music&&phase.includes('Advanced song matching');
+ const steps=j.option.platform&&j.option.mode!=='music'?['Link or local media verified','Downloading media','Saving to device']:music?['Link verified',fallback?'Advanced song matching':'Matching song found','Downloading audio','Converting audio format','Finding lyrics','Embedding album artwork','Embedding lyrics','Verifying saved metadata','Saving to device']:split?['Link verified','Downloading video','Downloading audio','Merging video and audio','Saving to device']:['Link verified',audio?'Downloading audio':'Downloading video','Finishing media','Saving to device'];
  let index=0;
- if(active){index=music?(phase.includes('Finding matching')?1:phase.includes('Downloading')||phase.includes('retrying')?2:phase.includes('Finishing')||phase.includes('Preparing audio')||phase.includes('Adding song')?3:phase.includes('Finding lyrics')?4:phase.includes('Embedding album')||phase.includes('Adding cover')?5:phase.includes('Embedding lyrics')?6:phase.includes('Verifying saved')?7:phase.includes('Saving')?8:1):(split?(phase.includes('Saving')?4:phase.includes('Merging')||phase.includes('Finishing')?3:phase.includes('Downloading audio')?2:1):(phase.includes('Saving')?3:phase.includes('Finishing')?2:1));}
+ if(active){index=music?((phase.includes('Finding matching')||fallback)?1:phase.includes('Downloading')||phase.includes('retrying')?2:phase.includes('Finishing')||phase.includes('Preparing audio')||phase.includes('Adding song')?3:phase.includes('Finding lyrics')?4:phase.includes('Embedding album')||phase.includes('Adding cover')?5:phase.includes('Embedding lyrics')?6:phase.includes('Verifying saved')?7:phase.includes('Saving')?8:1):(split?(phase.includes('Saving')?4:phase.includes('Merging')||phase.includes('Finishing')?3:phase.includes('Downloading audio')?2:1):(phase.includes('Saving')?3:phase.includes('Finishing')?2:1));}
  if(active&&j.option.platform&&j.option.mode!=='music')index=phase.includes('Saving')?2:1;
  if(done)index=steps.length;
  const key=JSON.stringify([j.id,j.state,phase,j.message,assets,done?j.summary:null]);
@@ -212,6 +213,7 @@ function drawJob(){
  steps.forEach((label,i)=>{
    let state=i<index?'complete':i===index&&active?'current':'waiting';
    if(['queued','failed','canceled','canceling'].includes(j.state))state=i===0?'complete':'waiting';
+   if(matchFailed&&i===1)state='warning';
    if(music&&i===4&&j.option.extras&&j.option.extras.lyrics===false&&j.option.extras.lrc===false&&j.option.extras.txt===false)state='skipped';
    if(done&&music&&i===4&&assets.lyrics==='unavailable')state='warning';
    if(music&&i===5&&assets.cover==='skipped')state='skipped';
@@ -220,7 +222,7 @@ function drawJob(){
    if(music&&i===6&&['failed','unverified','unavailable'].includes(assets.embeddedLyrics))state='warning';
    if(done&&music&&i===7&&['failed','unverified'].includes(assets.embeddedLyrics))state='warning';
    const row=el('div','detail-step '+state),dot=el('span','step-dot');if(state==='complete')dot.append(icon('check'));else if(state==='warning')dot.textContent='!';else if(state==='skipped')dot.textContent='–';
-   const body=el('div','step-body');body.append(el('strong','',label),el('small','',state==='complete'?'Complete':state==='current'?(phase||'Processing'):state==='warning'?'Optional item unavailable':state==='skipped'?'Not requested':'Waiting'));
+   const body=el('div','step-body');body.append(el('strong','',label),el('small','',state==='complete'?'Complete':state==='current'?(phase||'Processing'):state==='warning'?(matchFailed&&i===1?'No confident match after advanced search':'Optional item unavailable'):state==='skipped'?'Not requested':'Waiting'));
    if(state==='current'&&phase.includes('Downloading')){const bar=el('div','track'),fill=el('span');bar.append(fill);if(p.percent>=0)fill.style.width=p.percent+'%';else bar.classList.add('indeterminate');body.append(bar);body.append(el('small','detail-percent',p.percent>=0?p.percent+'%':''));}
    row.append(dot,body);timeline.append(row);
  });root.append(timeline);
@@ -228,6 +230,11 @@ function drawJob(){
  if(done&&music){const report=el('div','detail-report');report.append(el('h3','','Saved music extras'));const names={embeddedLyrics:'Embedded lyrics',lrc:'Synced lyrics (.lrc)',txt:'Plain lyrics (.txt)',cover:'Album artwork',jpg:'Separate cover (.jpg)'};Object.entries(names).forEach(([k,label])=>{const v=assets[k];if(v){const r=el('div','report-row');r.append(el('span','',label),el('strong','',v));report.append(r);}});if(assets.lyricsSource)report.append(el('small','','Lyrics source: '+assets.lyricsSource));if(assets.lyricsError)report.append(el('small','',assets.lyricsError));if(assets.embedError)report.append(el('p','detail-warning',assets.embedError));if(assets.repair)report.append(el('p','',assets.repair));
  if(['failed','unverified','unavailable'].includes(assets.embeddedLyrics)&&(assets.lrc==='saved'||assets.txt==='saved')){const repair=el('button','primary repair-lyrics','Repair lyrics');repair.type='button';repair.onclick=()=>{if(!confirm('Create a repaired copy using saved lyrics? Your original audio will be kept.'))return;repair.disabled=true;repair.textContent='Repairing lyrics…';Mobile.repairLyrics(j.id);};report.append(repair);}if(!Object.keys(assets).length)report.append(el('p','','No verification report for this older download.'));root.append(report);}
  if(j.message)root.append(el('p','detail-warning',j.message));
+ if(matchFailed){
+   const manual=el('button','smallbtn','Choose matching audio');manual.type='button';
+   manual.onclick=()=>{const raw=prompt('Paste a direct YouTube link for the same recording that you have permission to download.');if(raw&&raw.trim()){Mobile.chooseMusicSource(j.id,raw.trim());setTimeout(refreshJobs,150);}};
+   root.append(manual);
+ }
  $('jobAction').disabled=j.state==='canceling';
  $('jobAction').textContent=done?'Open file':j.state==='canceling'?'Canceling…':active||j.state==='queued'?'Cancel download':'Retry download';
  $('jobAction').onclick=()=>{if(done)Mobile.open(j.id);else if(active||j.state==='queued')askCancel(j);else if(j.state!=='canceling')Mobile.retry(j.id);};

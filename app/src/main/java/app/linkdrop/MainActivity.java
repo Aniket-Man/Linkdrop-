@@ -325,10 +325,16 @@ public class MainActivity extends Activity {
                 finally{runOnUiThread(()->{updateDownloading=false;updateCancel=null;});}});
         });}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->{try{UpdateManager.install(MainActivity.this);}catch(Exception ex){message(ex.getMessage());}});}
-        @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",2);}
-        @JavascriptInterface public void setParallel(int n){if(n==1||n==2||n==3||n==5)getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();}
+        @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",5);}
+        @JavascriptInterface public void setParallel(int n){if(n==1||n==2||n==3||n==5){getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();runOnUiThread(()->{if(Transfers.hasQueued())startTransfers(null);});}}
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}
         @JavascriptInterface public void cancel(String id){runOnUiThread(()->{try{if(id==null||Transfers.get(id)==null){message("Download not found.");return;}startTransfers(id);}catch(RuntimeException ex){message("Could not cancel download. Try again.");}});}
+        @JavascriptInterface public void chooseMusicSource(String id,String raw){runOnUiThread(()->{
+            String url=Video.url(raw==null?"":raw);
+            if(url==null||!url.matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}")){message("Enter a direct YouTube video link.");return;}
+            if(Transfers.retryWithSource(MainActivity.this,id,url))startTransfers(null);
+            else message("This song is not waiting for a manual match.");
+        });}
         @JavascriptInterface public void retry(String id){runOnUiThread(()->{if(Transfers.retry(MainActivity.this,id))startTransfers(null);});}
         @JavascriptInterface public void repairLyrics(String id){runOnUiThread(()->{
             if(!repairing.add(id))return;

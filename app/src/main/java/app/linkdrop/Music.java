@@ -145,7 +145,7 @@ final class Music {
             if(single&&!artwork.isEmpty()&&t.optString("artwork").isEmpty())t.put("artwork",artwork);
             options.put(Video.obj("selector","bestaudio/best","mode","music","label",t.getString("title"),"detail",t.getString("artist"),"ext","","bytes",0,"track",t));
         }
-        if(options.length()>1)options.put(Video.obj("mode","batch","label","Download all "+options.length()+" listed tracks","detail","Queued individually","ext","","bytes",0));
+        if(options.length()>1)options.put(Video.obj("mode","batch","label","Download all "+options.length()+" listed tracks","detail","Queued for parallel downloads","ext","","bytes",0));
         return Video.obj("url",url,"title",title,"channel",single?tracks.getJSONObject(0).getString("artist"):tracks.length()+" tracks listed (may be partial)","duration",single?tracks.getJSONObject(0).optLong("duration"):0,"thumbnail",artwork,"album",single?tracks.getJSONObject(0).optString("album"):"","video",new JSONArray(),"audio",options,"musicQualities",new JSONArray(Arrays.asList(AudioQuality.IDS)));
     }
     // Rate-limited enrichment only when duration is missing; never substitute a different song.
@@ -334,19 +334,67 @@ final class Music {
         for(String word:Arrays.asList("cover","karaoke","reaction","remix","live","slowed","sped up","instrumental"))if(contains(ct,word)&&!contains(title,word))return false;
         long d=t.optLong("duration"),actual=candidate.optLong("duration");return d<=0||actual<=0||Math.abs(d-actual)<=Math.max(8,d/20);
     }
+    private static final java.util.concurrent.Semaphore fallbackSlots=new java.util.concurrent.Semaphore(2,true);
+    private static JSONObject search(Context ctx,Engine.Task task,String query)throws Exception{
+        for(int attempt=0;;attempt++){
+            task.check();
+            try{return new JSONObject(Engine.lookup(ctx,task,Arrays.asList("--flat-playlist","--dump-single-json","--skip-download","--",query)));}
+            catch(IOException e){
+                task.check();
+                // Retry only a transient network failure, never authentication, verification or rate limits.
+                if(attempt>=1||e.getMessage()==null||!e.getMessage().contains("LD-NETWORK"))throw e;
+                for(int delay=0;delay<2000;delay+=250){task.check();Thread.sleep(250);}
+            }
+        }
+    }
     private static final Map<String,String> resolved=new LinkedHashMap<String,String>(16,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>32;}
     };
-    static String resolve(Context ctx,Engine.Task task,JSONObject t)throws Exception{
+    static String resolve(Context ctx,Engine.Task task,JSONObject t)throws Exception{return resolve(ctx,task,t,()->{});}
+    static String resolve(Context ctx,Engine.Task task,JSONObject t,Runnable onFallback)throws Exception{
         enrich(t,task);String artist=t.getString("artist"),title=t.getString("title");
         String cacheKey=t.optString("trackUrl")+"|"+artist+"|"+title+"|"+t.optLong("duration");
         synchronized(resolved){String saved=resolved.get(cacheKey);if(saved!=null)return saved;}
-        JSONObject search=new JSONObject(Engine.lookup(ctx,task,Arrays.asList("--flat-playlist","--dump-single-json","--skip-download","--","ytsearch5:"+artist+" "+title+" official audio")));
+        JSONObject search=search(ctx,task,"ytsearch5:"+artist+" "+title+" official audio");
         JSONArray entries=search.optJSONArray("entries");if(entries!=null)for(int i=0;i<entries.length();i++){
             JSONObject c=entries.optJSONObject(i);if(c!=null&&matches(t,c)&&c.optString("id").matches("[A-Za-z0-9_-]{11}")){
                 String url="https://www.youtube.com/watch?v="+c.getString("id");synchronized(resolved){resolved.put(cacheKey,url);}return url;
             }
         }
-        throw new IOException("No confident audio match. Try a permitted direct YouTube link instead.");
+        onFallback.run();
+        while(!fallbackSlots.tryAcquire(250,java.util.concurrent.TimeUnit.MILLISECONDS))task.check();
+        try{
+            task.check();
+            Map<String,JSONObject> candidates=new LinkedHashMap<>();
+            for(String query:MatchFallback.queries(title,artist,t.optString("album"))){
+                task.check();
+                JSONArray hits=search(ctx,task,"ytsearch8:"+query).optJSONArray("entries");
+                if(hits==null)continue;
+                for(int i=0;i<hits.length();i++){
+                    JSONObject c=hits.optJSONObject(i);
+                    if(c!=null&&c.optString("id").matches("[A-Za-z0-9_-]{11}"))candidates.putIfAbsent(c.optString("id"),c);
+                }
+            }
+            JSONObject best=null;int bestScore=-1;
+            Map<String,Integer> scores=new HashMap<>();
+            for(JSONObject c:candidates.values()){
+                int score=MatchFallback.score(title,artist,t.optLong("duration"),c.optString("title"),
+                    c.optString("channel")+" "+c.optString("uploader"),c.optLong("duration"));
+                scores.put(c.optString("id"),score);
+                if(score>bestScore){best=c;bestScore=score;}
+            }
+            if(best!=null&&bestScore>=80){
+                boolean ambiguous=false;
+                for(JSONObject c:candidates.values()){
+                    if(c==best||scores.get(c.optString("id"))<bestScore-4)continue;
+                    if(!MatchFallback.sameRecording(best.optString("title"),c.optString("title"),artist,best.optLong("duration"),c.optLong("duration"))){ambiguous=true;break;}
+                }
+                if(!ambiguous){
+                    String url="https://www.youtube.com/watch?v="+best.getString("id");
+                    synchronized(resolved){resolved.put(cacheKey,url);}return url;
+                }
+            }
+            throw new IOException("No confident audio match after advanced search. Choose a permitted direct YouTube link or retry this song. (LD-MATCH)");
+        }finally{fallbackSlots.release();}
     }
 }

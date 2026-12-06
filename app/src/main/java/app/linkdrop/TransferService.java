@@ -15,6 +15,7 @@ import java.util.concurrent.*;
 public class TransferService extends Service {
     private final ExecutorService worker=Executors.newFixedThreadPool(5);
     private final ExecutorService metadata=Executors.newFixedThreadPool(3);
+    private final Semaphore lyricsSlots=new Semaphore(3,true);
     private final Map<String,Engine.Task> active=new LinkedHashMap<>();
     private volatile boolean stopping;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -72,14 +73,23 @@ public class TransferService extends Service {
         t.cancel();
     }
     private int slots(){
-        int preferred=getSharedPreferences("settings",0).getInt("parallel",2);
+        int preferred=getSharedPreferences("settings",0).getInt("parallel",5);
         PowerManager pm=getSystemService(PowerManager.class);ActivityManager am=getSystemService(ActivityManager.class);
         if((pm!=null&&(pm.isPowerSaveMode()||pm.getCurrentThermalStatus()>=PowerManager.THERMAL_STATUS_MODERATE))||(am!=null&&am.isLowRamDevice()))return 1;
-        return Math.max(1,Math.min(5,preferred));
+        int limit=Math.max(1,Math.min(5,preferred));
+        try{
+            android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
+            android.net.Network network=cm==null?null:cm.getActiveNetwork();
+            android.net.NetworkCapabilities caps=network==null?null:cm.getNetworkCapabilities(network);
+            int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
+            if(kbps>0&&kbps<1500)limit=Math.min(limit,2);
+            else if(kbps>0&&kbps<5000)limit=Math.min(limit,3);
+        }catch(RuntimeException ignored){}
+        return limit;
     }
     private synchronized void schedule(){
         if(stopping)return;
-        while(active.size()<Math.min(2,slots())){
+        while(active.size()<slots()){
             JSONObject j=Transfers.claim(this,active.keySet());if(j==null)break;
             String id=j.optString("id");Engine.Task operation=new Engine.Task();active.put(id,operation);
             worker.submit(()->{operation.bindRunner();try{runJob(j,operation);}finally{
@@ -154,7 +164,11 @@ public class TransferService extends Service {
                     });
                 }
                 update(id,title,"Finding matching audio",-1,true);
-                source=Music.resolve(this,operation,track);
+                String manual=o.optString("manualSource");
+                if(!manual.isEmpty()){
+                    if(!manual.matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}"))throw new IOException("Invalid manually selected audio source.");
+                    Music.enrich(track,operation);source=manual;
+                }else source=Music.resolve(this,operation,track,()->update(id,title,"Advanced song matching", -1,true));
                 args.addAll(AudioQuality.args(o.optString("quality","mp3-320")));
             }
             final boolean video="video".equals(o.optString("mode"));
@@ -218,7 +232,7 @@ public class TransferService extends Service {
                 update(id,title,"Adding song information",-1,true);
                 if(extras.optBoolean("lyrics",true)||extras.optBoolean("lrc",true)||extras.optBoolean("txt",false)){
                     update(id,title,"Finding lyrics",-1,true);
-                    try{lyrics=Lyrics.lookup(this,operation,outputs[0],track,extras.optBoolean("lrc",true));}catch(Exception ex){operation.check();report.put("lyricsError",ex.getMessage()==null?"Lookup failed":ex.getMessage());}
+                    try{while(!lyricsSlots.tryAcquire(250,TimeUnit.MILLISECONDS))operation.check();try{operation.check();lyrics=Lyrics.lookup(this,operation,outputs[0],track,extras.optBoolean("lrc",true));}finally{lyricsSlots.release();}}catch(Exception ex){operation.check();report.put("lyricsError",ex.getMessage()==null?"Lookup failed":ex.getMessage());}
                     if(lyrics==null){warning+="Lyrics unavailable. ";report.put("lyrics","unavailable");}
                     else {
                         report.put("lyricsSource",lyrics.optString("source"));
