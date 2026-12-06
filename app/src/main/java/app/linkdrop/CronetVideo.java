@@ -57,22 +57,19 @@ final class CronetVideo {
                     return;
                 }
                 Map<String,List<String>> map=info.getHeaders().getAsMap();
-                String encoding=header(map,"Content-Encoding"),type=header(map,"Content-Type"),size=header(map,"Content-Length");
+                String encoding=CronetPolicy.header(map,"Content-Encoding"),type=CronetPolicy.header(map,"Content-Type"),size=CronetPolicy.header(map,"Content-Length");
                 if((!encoding.isEmpty()&&!"identity".equalsIgnoreCase(encoding))||type.toLowerCase(Locale.ROOT).contains("html")
-                        ||!header(map,"Content-Range").isEmpty()){
+                        ||!CronetPolicy.header(map,"Content-Range").isEmpty()){
                     stop(request,"Unsupported media encoding or partial response.",true);return;
                 }
-                long declared=DownloadStats.number(size);
-                if(declared<=0||(expected>0&&expected!=declared)){
+                long declared=CronetPolicy.exactLength(size,expected);
+                if(declared<=0){
                     stop(request,"Cannot verify exact Cronet file size.",true);return;
                 }
                 if(declared>(Long.MAX_VALUE-32*TurboPolicy.MIB)/2||folder.getUsableSpace()<2*declared+32*TurboPolicy.MIB){
                     stop(request,"Not enough storage for Cronet transfer.",false);return;
                 }
-                total=declared;String protocol=info.getNegotiatedProtocol();
-                label=protocol!=null&&protocol.startsWith("h3")?"Cronet · HTTP/3":
-                    protocol!=null&&protocol.startsWith("quic")?"Cronet · QUIC":
-                    "h2".equals(protocol)?"Cronet · HTTP/2":"http/1.1".equals(protocol)?"Cronet · HTTP/1.1":"Cronet";
+                total=declared;label=CronetPolicy.protocolLabel(info.getNegotiatedProtocol());
                 stream=new BufferedOutputStream(new FileOutputStream(partial),block.length);
                 progress.update(0,total,label);last=SystemClock.elapsedRealtime();request.read(buffer);
             }
@@ -122,14 +119,6 @@ final class CronetVideo {
             if(!ok)Files.deleteIfExists(partial.toPath());
             if(interrupted)Thread.currentThread().interrupt();
         }
-    }
-    private static String header(Map<String,List<String>> map,String name){
-        String result="";boolean found=false;
-        for(Map.Entry<String,List<String>> item:map.entrySet())if(name.equalsIgnoreCase(item.getKey())){
-            if(found||item.getValue().size()!=1)return "invalid";
-            found=true;result=item.getValue().get(0);
-        }
-        return result;
     }
     private CronetVideo(){}
 }
