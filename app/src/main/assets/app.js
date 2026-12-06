@@ -232,8 +232,13 @@ function drawJob(){
  if(j.message)root.append(el('p','detail-warning',j.message));
  if(matchFailed){
    const manual=el('button','smallbtn','Choose matching audio');manual.type='button';
-   manual.onclick=()=>{const raw=prompt('Paste a direct YouTube link for the same recording that you have permission to download.');if(raw&&raw.trim()){Mobile.chooseMusicSource(j.id,raw.trim());setTimeout(refreshJobs,150);}};
-   root.append(manual);
+   const form=el('div','detail-report');form.hidden=true;
+   const field=el('input','');field.type='url';field.placeholder='https://www.youtube.com/watch?v=…';field.setAttribute('aria-label','Matching YouTube video link');field.autocomplete='off';
+   const hint=el('p','','Paste a direct YouTube link for the same recording that you have permission to download.');
+   const submit=el('button','primary','Use this source');submit.type='button';
+   submit.onclick=()=>{if(!field.value.trim()){notice('Enter a direct YouTube video link.');return;}Mobile.chooseMusicSource(j.id,field.value.trim());setTimeout(refreshJobs,150);};
+   manual.onclick=()=>{form.hidden=!form.hidden;if(!form.hidden)field.focus();};
+   form.append(hint,field,submit);root.append(manual,form);
  }
  $('jobAction').disabled=j.state==='canceling';
  $('jobAction').textContent=done?'Open file':j.state==='canceling'?'Canceling…':active||j.state==='queued'?'Cancel download':'Retry download';
