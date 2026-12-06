@@ -16,7 +16,7 @@ final class ResumeFiles {
         File mark=marker(folder);long age=System.currentTimeMillis()-mark.lastModified();
         if(!mark.isFile()||mark.length()>400||age<0||age>TTL)return false;
         File[] files=folder.listFiles();if(files==null)return false;
-        int count=0;for(File f:files){if(partial(f))count++;else if(f.getName().endsWith(".ytdl")||f.getName().contains("-Frag"))return false;}
+        int count=0;for(File f:files){if(partial(f))count++;else if(f.getName().endsWith(".aria2")||f.getName().endsWith(".ytdl")||f.getName().contains("-Frag"))return false;}
         if(count!=1)return false;
         for(File f:files)if(!f.equals(mark)&&!partial(f))remove(f);
         return true;

@@ -15,3 +15,7 @@ The development branch adds gallery-dl 1.32.22 (GPL-2.0-only), invoked as a sepa
 YouTube Music public catalogue lookup uses ytmusicapi 1.12.4 (MIT), bundled unmodified with its license from the hash-pinned wheel in tools/gallery-requirements.txt. Upstream: https://github.com/sigma67/ytmusicapi ; https://pypi.org/project/ytmusicapi/1.12.4/. No account, authentication token or private library data is required for public catalogue search. The interface is unofficial and may change.
 
 RapidFuzz 3.14.3 (MIT): original pure-Python modules and LICENSE from the hash-pinned PyPI source archive are included in gallery-runtime.zip. No foreign native libraries are shipped. Source: https://pypi.org/project/RapidFuzz/3.14.3/ ; https://github.com/rapidfuzz/RapidFuzz .
+
+aria2 1.37.0 official ARM64 Android executable (GPL-2.0-or-later with OpenSSL exception) is bundled unmodified in ARM64 development builds; COPYING, LICENSE.OpenSSL, AUTHORS and README.android are retained. Source, release files and build instructions: https://github.com/aria2/aria2/tree/release-1.37.0 and https://github.com/aria2/aria2/releases/tag/release-1.37.0. The official archive and extracted executable digests were recorded by the read-only engine monitor before pinning. Review corresponding source redistribution and native compatibility before public release.
+
+The yt-dlp pin is updated to 2026.12.06, using the upstream release asset SHA-256. Upstream: https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.06.

@@ -16,8 +16,8 @@ jobs:
       - name: Unit and syntax checks
         run: |
           mkdir -p /tmp/linkdrop-tests
-          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest}.java
-          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
+          javac -d /tmp/linkdrop-tests app/src/main/java/app/linkdrop/{AudioQuality,EngineFailure,FragmentPolicy,MusicFinalize,RequestGate,DownloadStats,SocialUrl,MatchFallback,ResumeFiles,AriaPolicy}.java tests/{AudioQualityTest,EngineFailureTest,FragmentPolicyTest,MusicFinalizeTest,RequestGateTest,DownloadStatsTest,SocialUrlTest,MatchFallbackTest,ResumeFilesTest,AriaPolicyTest}.java
+          for t in AudioQualityTest EngineFailureTest FragmentPolicyTest MusicFinalizeTest RequestGateTest DownloadStatsTest SocialUrlTest MatchFallbackTest ResumeFilesTest AriaPolicyTest; do java -cp /tmp/linkdrop-tests app.linkdrop.$t; done
           python3 tests/test_lookup_worker.py
           python3 tests/test_no_cooldown.py
           python3 tests/test_parallel_fallback.py
@@ -37,6 +37,9 @@ jobs:
           packages: 'platform-tools platforms;android-35 build-tools;36.0.0'
       - name: Compile Android development build
         run: python3 tools/build.py --allow-missing-guide-art --output build/Linkdrop-development-check.apk
+      - name: Verify bundled acceleration binary
+        run: |
+          python3 -c 'import zipfile,hashlib; z=zipfile.ZipFile("build/Linkdrop-development-check.apk"); assert hashlib.sha256(z.read("lib/arm64-v8a/libaria2c.so")).hexdigest()=="9397aac0de54c8c15b8166486eb80bfe27937bd6d6b6af4bb8383b155213bec1"'
       - name: Report remaining asset gate
         run: |
           for n in 01 02 03 04; do

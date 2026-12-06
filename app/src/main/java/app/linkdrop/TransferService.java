@@ -194,7 +194,11 @@ public class TransferService extends Service {
             if(resumable)args.add("--continue");
             String fresh=music||resuming?null:Engine.freshInfo(source);
             boolean completed=social;
-            if(!social&&fresh!=null){
+            if(!social&&!music&&!resuming&&fresh!=null&&activeCount()==1&&fragmentWorkers()>=4&&getSharedPreferences("settings",0).getBoolean("accelerated",false)){
+                update(id,title,"Checking accelerated transfer",-1,true);
+                completed=Engine.accelerated(this,operation,fresh,o.optString("selector"),folder);
+            }
+            if(!completed&&!social&&fresh!=null){
                 File info=new File(folder,"lookup.json");
                 try {
                     java.nio.file.Files.write(info.toPath(),fresh.getBytes(java.nio.charset.StandardCharsets.UTF_8));

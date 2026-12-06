@@ -31,7 +31,7 @@ public class MainActivity extends Activity {
     private final ExecutorService playlistArtwork=Executors.newSingleThreadExecutor();
     private int generation;
     private volatile JSONObject offeredUpdate;
-    private final java.util.Set<String> repairing=new java.util.HashSet<>();
+    private final java.util.Set<String> repairing=java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private boolean updateChecking,updateOnOpen,updateDownloading;
     private java.util.concurrent.atomic.AtomicBoolean updateCancel;
     private boolean openedUpdates;
@@ -342,6 +342,9 @@ public class MainActivity extends Activity {
                 finally{runOnUiThread(()->{updateDownloading=false;updateCancel=null;});}});
         });}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->{try{UpdateManager.install(MainActivity.this);}catch(Exception ex){message(ex.getMessage());}});}
+        @JavascriptInterface public boolean getAcceleration(){return Engine.hasAria(MainActivity.this)&&getSharedPreferences("settings",0).getBoolean("accelerated",false);}
+        @JavascriptInterface public boolean hasAcceleration(){return Engine.hasAria(MainActivity.this);}
+        @JavascriptInterface public void setAcceleration(boolean enabled){getSharedPreferences("settings",0).edit().putBoolean("accelerated",enabled&&Engine.hasAria(MainActivity.this)).apply();}
         @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",5);}
         @JavascriptInterface public void setParallel(int n){if(n==1||n==2||n==3||n==5){getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();runOnUiThread(()->{if(Transfers.hasQueued())startTransfers(null);});}}
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}
