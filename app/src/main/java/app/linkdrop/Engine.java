@@ -14,6 +14,7 @@ final class Engine {
 
     static class Task {
         private final java.util.Set<Process> processes=new java.util.HashSet<>();
+        private final java.util.Set<Task> children=new java.util.HashSet<>();
         private boolean canceled;
         private Thread runner;
         synchronized void bindRunner(){runner=Thread.currentThread();if(canceled)runner.interrupt();}
@@ -23,8 +24,11 @@ final class Engine {
             processes.add(p);
         }
         synchronized void detach(Process p){processes.remove(p);}
+        synchronized Task child() throws InterruptedException {check();Task t=new Task();children.add(t);return t;}
+        synchronized void releaseChild(Task t){children.remove(t);}
         synchronized void cancel(){
             canceled=true;
+            for(Task child:children)child.cancel();
             for(Process p:processes)try{p.destroyForcibly();}catch(RuntimeException ignored){}
             if(runner!=null)runner.interrupt();
         }
@@ -258,37 +262,33 @@ final class Engine {
         return new File(ctx.getApplicationInfo().nativeLibraryDir,"libaria2c.so").canExecute();
     }
 
-    static JSONObject ariaMediaFormat(String raw,String selector,String ext){
-        if(raw==null||!selector.matches("[0-9]{1,6}")||!ext.matches("[A-Za-z0-9]{1,8}"))return null;
-        try{
-            JSONObject info=new JSONObject(raw);
-            if(info.optBoolean("has_drm")||info.optBoolean("is_live"))return null;
-            JSONArray formats=info.optJSONArray("formats");
-            if(formats==null)return null;
-            for(int i=0;i<formats.length();i++){
-                JSONObject format=formats.optJSONObject(i);
-                if(format==null||!selector.equals(format.optString("format_id")))continue;
-                java.net.URI url=DirectFilePolicy.parse(format.optString("url"));
-                if(url==null||!"https".equalsIgnoreCase(url.getScheme())||
-                    !url.getHost().toLowerCase(Locale.ROOT).endsWith(".googlevideo.com")||
-                    !ext.equals(format.optString("ext"))||!"https".equals(format.optString("protocol"))||
-                    format.optBoolean("has_drm")||format.has("fragments")||
-                    format.optLong("filesize")<32*TurboPolicy.MIB)return null;
-                JSONObject headers=format.optJSONObject("http_headers");
-                if(headers==null)headers=info.optJSONObject("http_headers");
-                JSONObject safe=new JSONObject();
-                if(headers!=null)for(Iterator<String> names=headers.keys();names.hasNext();){
-                    String name=names.next(),value=headers.optString(name);
-                    if(!Arrays.asList("user-agent","accept","accept-language","sec-fetch-mode").contains(name.toLowerCase(Locale.ROOT))||
-                        value.length()>2048||value.chars().anyMatch(ch->ch<32||ch>126))return null;
-                    String canonical=Arrays.asList("User-Agent","Accept","Accept-Language","Sec-Fetch-Mode").stream()
-                        .filter(key->key.equalsIgnoreCase(name)).findFirst().get();
-                    safe.put(canonical,value);
-                }
-                return Video.obj("url",url.toASCIIString(),"media_size",format.getLong("filesize"),"headers",safe);
-            }
-        }catch(Exception ignored){}
-        return null;
+    static JSONObject ariaMediaFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext);}
+    static JSONObject[] splitMediaFormats(String raw,String selector,String ext){return MediaFormatPolicy.splitMediaFormats(raw,selector,ext);}
+    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,DirectProgress progress)throws Exception{
+        task.check();
+        if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create stream folder.");
+        String ext=format.getString("ext"),selector=format.getString("selector");long total=format.getLong("media_size");
+        File file=new File(folder,"media."+ext);
+        if(connections>1&&TurboPolicy.fileCap(total,true)>1&&downloadAcceleratedMedia(ctx,task,folder,format,connections,progress)){
+            Files.move(new File(folder,"data.part").toPath(),file.toPath());
+        }else{
+            progress.update(0,total,"yt-dlp");
+            File info=new File(folder,"lookup.json");
+            try{
+                Files.write(info.toPath(),raw.getBytes(StandardCharsets.UTF_8));
+                List<String> args=new ArrayList<>(Arrays.asList("--newline","--progress","--no-simulate","--no-warnings",
+                    "--progress-template","download:LDSTREAM|%(progress.downloaded_bytes)s",
+                    "--concurrent-fragments",Integer.toString(connections),"--abort-on-unavailable-fragments",
+                    "-f",selector,"-o",new File(folder,"media.%(ext)s").getPath(),"--load-info-json",info.getPath()));
+                run(ctx,task,args,line->{if(line.startsWith("LDSTREAM|")){long bytes=DownloadStats.number(line.substring(9));if(bytes>=0)progress.update(bytes,total,"yt-dlp");}});
+            }finally{info.delete();}
+        }
+        task.check();
+        if(!file.isFile()||file.length()!=total)throw new IOException("Selected stream length did not match its declared size.");
+        return file;
+    }
+    static File mergeExactStreams(Context ctx,Task task,File video,File audio,File output)throws Exception{
+        return audioTool(ctx,task,Arrays.asList("-i",video.getPath(),"-i",audio.getPath(),"-map","0:v:0","-map","1:a:0","-c","copy"),output);
     }
 
     static JSONObject downloadDirect(Context ctx,Task task,String url,File folder,String checksum,int limit,int connections,long network,DirectProgress progress)throws Exception {

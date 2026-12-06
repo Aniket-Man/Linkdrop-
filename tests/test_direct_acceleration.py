@@ -28,6 +28,7 @@ class Origin(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        size_total = self.server.size
         raw_range = self.headers.get("Range")
         self.server.requests.append((raw_range, self.headers.get("If-Range")))
         match = re.fullmatch(r"bytes=(\d+)-(\d+)", raw_range or "")
@@ -38,9 +39,9 @@ class Origin(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             self.send_response(206)
-            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, SIZE))
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size_total))
         else:
-            start, end = 0, SIZE - 1
+            start, end = 0, size_total - 1
             self.send_response(200)
         self.send_header("ETag", '"v2"' if start != end and self.server.mode == "changed" else '"v1"')
         self.send_header("Content-Length", str(end - start + 1))
@@ -62,6 +63,7 @@ class HybridTest(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Origin)
         self.server.requests = []
         self.server.mode = "ranges"
+        self.server.size = SIZE
         Thread(target=self.server.serve_forever, daemon=True, kwargs={"poll_interval": .02}).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -96,6 +98,13 @@ class HybridTest(unittest.TestCase):
         self.assertEqual((Path(self.folder.name) / "data.part").stat().st_size, SIZE)
         segmented = [request for request, validator in self.server.requests if validator == '"v1"']
         self.assertGreaterEqual(len(segmented), 2, self.server.requests)
+
+    @unittest.skipUnless(ENGINE, "native aria2 fixture not installed")
+    def test_smaller_eligible_file(self):
+        self.server.size = 12 * 1024**2
+        result = self.run_download()
+        self.assertEqual(result["engine"], "aria2")
+        self.assertEqual((Path(self.folder.name) / "data.part").stat().st_size, self.server.size)
 
     @unittest.skipUnless(ENGINE, "native aria2 fixture not installed")
     def test_unsupported_ranges_fall_back_to_http(self):

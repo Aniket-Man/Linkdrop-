@@ -7,6 +7,9 @@ public class DownloadStatsTest {
   if(!s.downloaded().startsWith("3.00 MB"))throw new AssertionError(s.downloaded());
   s.transferred(4000000,4000);
   if(s.average().isEmpty()||s.elapsed(5000).equals(""))throw new AssertionError();
+  DownloadStats smooth=new DownloadStats(0);smooth.sample("combined",0,10000000,0,-1,0);smooth.sample("combined",2000000,10000000,0,-1,1000);smooth.sample("combined",3000000,10000000,0,-1,2000);
+  if(!smooth.speed().equals("1.65 MB/s"))throw new AssertionError("Smoothed speed "+smooth.speed());
+  smooth.restartProgress();smooth.sample("combined",100,1000,0,-1,3000);if(!smooth.downloaded().equals("100 B / 1.0 KB"))throw new AssertionError("Fallback progress reset");
   DownloadStats resumed=new DownloadStats(0);
   resumed.restore(3000000);resumed.sample("direct",3000000,6000000,0,-1,1000);
   resumed.sample("direct",4000000,6000000,0,-1,2000);

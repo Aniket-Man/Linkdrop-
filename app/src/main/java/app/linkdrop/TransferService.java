@@ -257,6 +257,58 @@ public class TransferService extends Service {
         }
     }
     private static String stat(String[] fields,int i){if(i>=fields.length)return "";String v=fields[i].trim();return v.equals("NA")||v.equals("Unknown")?"":v;}
+    /** Parallel exact-format transfers share one lease. Each child owns its own files/processes.
+     * A failed child cancels its sibling; join both before releasing resources or propagating failure. */
+    private File[] downloadSplit(Engine.Task parent,File folder,String raw,JSONObject[] formats,int granted,
+                                 String id,String title,DownloadStats stats)throws Exception{
+        long v=formats[0].getLong("media_size"),a=formats[1].getLong("media_size");
+        if(v<=0||a<=0||v>Long.MAX_VALUE-a)throw new IOException("Invalid stream sizes.");
+        long total=v+a;
+        if(total>(Long.MAX_VALUE-32*TurboPolicy.MIB)/2||folder.getUsableSpace()<2*total+32*TurboPolicy.MIB)
+            throw new IOException("Not enough free storage for video, audio and merged output.");
+        int audioConnections=1,videoConnections=StreamBudget.video(granted,v);
+        int[] allocations={videoConnections,audioConnections};
+        long[] bytes={0,0};String[] engines={"pending","pending"};
+        Engine.Task[] tasks={parent.child(),parent.child()};
+        ExecutorService pool=Executors.newFixedThreadPool(2);
+        CompletionService<Integer> done=new ExecutorCompletionService<>(pool);
+        File[] files=new File[2];
+        try{
+            for(int n=0;n<2;n++){
+                final int i=n;
+                done.submit(()->{
+                    tasks[i].bindRunner();
+                    try{
+                        files[i]=Engine.exactStream(this,tasks[i],new File(folder,i==0?"video-stream":"audio-stream"),raw,formats[i],allocations[i],(count,expected,engine)->{
+                            synchronized(bytes){
+                                boolean restart=count==0&&bytes[i]>0&&"yt-dlp".equals(engine)&&!engines[i].equals(engine);
+                                bytes[i]=restart?0:Math.max(bytes[i],Math.min(count,expected));engines[i]=engine;
+                                if(restart)stats.restartProgress();
+                                long sum=bytes[0]+bytes[1];
+                                stats.sample("combined streams",sum,total,0,-1,SystemClock.elapsedRealtime());
+                                update(id,title,"Video: "+engines[0]+" · Audio: "+engines[1],
+                                    (int)Math.min(99,sum*100.0/total),false,stats.speed(),stats.downloaded(),stats.eta());
+                            }
+                        });
+                        synchronized(bytes){bytes[i]=formats[i].getLong("media_size");}
+                        return i;
+                    }finally{tasks[i].unbindRunner();}
+                });
+            }
+            for(int i=0;i<2;i++){parent.check();done.take().get();}
+            parent.check();stats.sample("combined streams",total,total,0,0,SystemClock.elapsedRealtime());return files;
+        }catch(ExecutionException e){
+            Throwable cause=e.getCause();if(cause instanceof Exception)throw (Exception)cause;throw new IOException("Parallel stream worker failed.",cause);
+        }finally{
+            for(Engine.Task child:tasks)child.cancel();
+            pool.shutdownNow();
+            boolean interrupted=Thread.interrupted();
+            // Child processes are forcibly stopped by Task.cancel; wait for cleanup before deleting files.
+            while(!pool.isTerminated()){try{pool.awaitTermination(250,TimeUnit.MILLISECONDS);}catch(InterruptedException e){interrupted=true;}}
+            for(Engine.Task child:tasks)parent.releaseChild(child);
+            if(interrupted)Thread.currentThread().interrupt();
+        }
+    }
     private void runJob(JSONObject j,Engine.Task operation) {
         if(DirectDownload.isJob(j)){runDirect(j,operation);return;}
         String id=j.optString("id"),title=j.optString("title");
@@ -323,9 +375,10 @@ public class TransferService extends Service {
             String expectedExt=o.optString("ext");
             JSONObject exact=!social&&!music&&!split&&(video||"audio".equals(o.optString("mode")))&&Engine.hasAria(this)
                 ?Engine.ariaMediaFormat(fresh,o.optString("selector"),expectedExt):null;
-            int target=Math.max(1,Math.min(3,networkConnections(true)/activeCount()));
-            int requested=exact==null?target:Math.max(target,TurboPolicy.initialConnections(
-                exact.optLong("media_size"),true,networkConnections(false),activeCount()));
+            JSONObject[] pair=!social&&!music&&split&&!resuming?Engine.splitMediaFormats(fresh,o.optString("selector"),expectedExt):null;
+            int target=Math.max(1,networkConnections(true)/activeCount());
+            int fair=StreamBudget.share(networkConnections(false),activeCount());
+            int requested=pair!=null?Math.min(fair,Math.max(target,1+TurboPolicy.fileCap(pair[0].optLong("media_size"),true))):exact==null?Math.min(fair,target):Math.min(fair,Math.max(target,TurboPolicy.fileCap(exact.optLong("media_size"),true)));
             int granted=social?1:reserveConnections(id,requested,operation);
             int fragments=Math.min(granted,target);
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
@@ -334,7 +387,7 @@ public class TransferService extends Service {
                 if(line.startsWith("LD|")) {
                     String[] f=line.split("\\|",-1); int pct=-1;
                     try {pct=Math.max(0,Math.min(100,(int)Double.parseDouble(f[1].replace("%","").trim())));} catch(Exception ignored) {}
-                    String phase=!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video";
+                    String phase=(!video||f.length>2&&f[2].equals("none")?"Downloading audio":"Downloading video")+" · yt-dlp · up to "+fragments+" fragment workers";
                     stats.sample(stat(f,10),DownloadStats.number(stat(f,6)),DownloadStats.number(stat(f,7)),DownloadStats.number(stat(f,8)),DownloadStats.number(stat(f,9)),SystemClock.elapsedRealtime());
                     update(id,title,phase,pct,false,stats.speed().isEmpty()?stat(f,3):stats.speed(),stats.downloaded().isEmpty()?stat(f,4):stats.downloaded(),stats.eta().isEmpty()?stat(f,5):stats.eta());
                 } else if (line.contains("LD_PROCESS")||line.startsWith("[Merger]")||line.startsWith("[ExtractAudio]")) {
@@ -343,7 +396,20 @@ public class TransferService extends Service {
             };
             if(resumable)args.add("--continue");
             boolean completed=social;
-            if(exact!=null&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
+            File[] splitFiles=null;
+            if(pair!=null&&granted>=2){
+                try{
+                    splitFiles=downloadSplit(operation,folder,fresh,pair,granted,id,title,stats);
+                    completed=true;
+                }catch(Exception e){
+                    operation.check();
+                    if(!FragmentPolicy.refreshCached(e.getMessage()))throw e;
+                    Engine.forgetInfo(source);fresh=null;
+                    Engine.remove(new File(folder,"video-stream"));Engine.remove(new File(folder,"audio-stream"));
+                    stats.restartProgress();update(id,title,"Refreshing formats",-1,true);
+                }
+            }
+            if(!completed&&exact!=null&&Engine.downloadAcceleratedMedia(this,operation,folder,exact,granted,(bytes,total,engine)->{
                 stats.sample("aria media",bytes,total,0,-1,SystemClock.elapsedRealtime());
                 update(id,title,(video?"Downloading video":"Downloading audio")+" · "+engine,
                     total>0?(int)Math.min(100,bytes*100.0/total):-1,false,stats.speed(),stats.downloaded(),stats.eta());
@@ -381,11 +447,16 @@ public class TransferService extends Service {
             connections.release(id);
             operation.check();
             File[] outputs=folder.listFiles(f -> f.isFile()&&f.getName().matches("media\\.[A-Za-z0-9]{1,8}")&&f.length()>0);
-            if (!social&&(outputs==null||outputs.length!=1)) throw new IOException("The media file could not be finalized.");
-            File file=social?socialFile:outputs[0];
-            stats.transferred(file.length(),SystemClock.elapsedRealtime());
+            if (!social&&splitFiles==null&&(outputs==null||outputs.length!=1)) throw new IOException("The media file could not be finalized.");
+            File file=social?socialFile:splitFiles!=null?null:outputs[0];
+            stats.transferred(splitFiles!=null?splitFiles[0].length()+splitFiles[1].length():file.length(),SystemClock.elapsedRealtime());
             // Release the network stage before waiting for bounded post-processing capacity.
             enterStage(id,title,operation,Pipeline.Stage.FINISH,"Waiting for final processing");
+            if(splitFiles!=null){
+                update(id,title,"Merging video and audio · FFmpeg",-1,true);
+                file=Engine.mergeExactStreams(this,operation,splitFiles[0],splitFiles[1],new File(folder,"media."+expectedExt));
+                for(File stream:splitFiles)Engine.remove(stream.getParentFile());
+            }
             if(music){
                 String quality=o.optString("quality","mp3-320");
                 update(id,title,"Preparing audio quality",-1,true);

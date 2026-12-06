@@ -214,13 +214,15 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         if not value or not ETAG.fullmatch(etag) or length(response) not in (-1, 1):
             return None
         total = int(value[1])
-        if not 32 * 1024**2 <= total <= MAX_SIZE or expected_size and total != expected_size:
+        if not 2 * 1024**2 <= total <= MAX_SIZE or expected_size and total != expected_size:
             return None
         details = info(response, final)
         if shutil.disk_usage(folder).free < total * 2 + RESERVE:
             raise Failure("storage")
-        maximum = min(maximum, 2 if total < 50 * 1024**2 else 4 if total < 250 * 1024**2
+        maximum = min(maximum, 1 if total < 10 * 1024**2 else 2 if total < 50 * 1024**2 else 4 if total < 250 * 1024**2
                       else 6 if total < 1024**3 else 8)
+        if maximum < 2:
+            return None
     finally:
         connection.close()
 
@@ -251,7 +253,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         options = [
             executable, "--no-conf=true", "--enable-rpc=false", "--no-netrc=true",
             "--all-proxy=", "--max-connection-per-server=" + str(maximum), "--split=" + str(maximum),
-            "--min-split-size=8M", "--max-tries=1", "--connect-timeout=10", "--timeout=20",
+            "--min-split-size=1M", "--max-tries=1", "--connect-timeout=10", "--timeout=20",
             "--file-allocation=none", "--allow-overwrite=false", "--auto-file-renaming=false",
             "--continue=" + ("true" if resume else "false"), "--auto-save-interval=1",
             "--summary-interval=0", "--console-log-level=error",
@@ -268,7 +270,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         thread = threading.Thread(target=gateway.serve_forever, daemon=True)
         thread.start()
         previous = 0
-        last = time.monotonic()
+        last = last_report = time.monotonic()
         report({"bytes": 0, "total": total, "engine": "aria2"})
         while process.poll() is None:
             time.sleep(.25)
@@ -276,10 +278,14 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
             if failure:
                 raise failure
             now = time.monotonic()
-            if now - last >= 1.5:
+            if now - last >= 5:
                 gateway.admission.observe((count - previous) / (now - last))
                 previous, last = count, now
-                report({"bytes": min(count, total - 1), "total": total, "engine": "aria2"})
+            if now - last_report >= .5:
+                last_report = now
+                with gateway.admission.cv:
+                    label = "aria2 · %d active / %d max" % (gateway.admission.active, maximum)
+                report({"bytes": min(count, total - 1), "total": total, "engine": label})
         _, failure = gateway.status()
         if failure:
             raise failure
