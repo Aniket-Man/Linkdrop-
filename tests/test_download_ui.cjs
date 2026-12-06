@@ -160,6 +160,32 @@ const jobs=[
    await page.locator('#getUpdate').click();await page.evaluate(()=>updateVerifying());assert(await page.locator('#cancelUpdate').isHidden());
    await page.evaluate(()=>updateReady());assert(await page.locator('#installUpdate').isVisible());
    assert(await page.locator('#navUpdateDot').isVisible());
+   // Exercise the actual new Explore and saved-playlist UI with deterministic Android bridge fixtures.
+   await page.evaluate(()=>{window.musicCalls=[];Mobile.searchMusic=(q,k,r)=>window.musicCalls.push([q,k,r]);Mobile.savedPlaylists=()=>JSON.stringify([{url:'https://open.spotify.com/playlist/1234567890123456789012',title:'Test playlist',quality:'original'}]);Mobile.syncPlaylist=u=>window.syncedPlaylist=u;Mobile.repairMusicBatch=ids=>window.repairBatch=JSON.parse(ids);});
+   await page.locator('#navExplore').click();
+   await page.locator('#musicSearch').fill('Test artist');
+   await page.locator('#musicSearchKinds [data-kind="artists"]').click();
+   await page.evaluate(()=>musicSearchResults(window.musicCalls.at(-1)[2],[{id:'UCtest',kind:'artist',title:'Test artist',artist:'',album:'',duration:0}]));
+   await page.locator('#musicSearchResults button').click();
+   assert.deepEqual((await page.evaluate(()=>window.musicCalls.at(-1))).slice(0,2),['UCtest','artist']);
+   await page.evaluate(()=>musicSearchResults(window.musicCalls.at(-1)[2],[{id:'MPREtest',kind:'album',title:'Test album',artist:'Test artist'}]));
+   await page.locator('#musicSearchResults button').click();
+   assert.deepEqual((await page.evaluate(()=>window.musicCalls.at(-1))).slice(0,2),['MPREtest','album']);
+   await page.evaluate(()=>musicSearchResults(window.musicCalls.at(-1)[2],[{id:'abcdefghijk',kind:'song',title:'Test track',artist:'Test artist',duration:180}]));
+   assert.equal(await page.locator('#musicSearchResults strong').textContent(),'Test track');
+   await page.locator('#musicBrowseBack').click();
+   assert.equal(await page.locator('#musicResultsHeading').textContent(),'Test artist');
+   await page.locator('#navLib').click();
+   await page.locator('#savedPlaylists button').click();
+   assert.equal(await page.evaluate(()=>window.syncedPlaylist),'https://open.spotify.com/playlist/1234567890123456789012');
+   await page.evaluate(()=>playlistSyncFinished());
+   await page.locator('#repairMusicBatch').click();
+   assert(await page.locator('#musicConfirmDialog').isVisible());
+   await page.locator('#musicConfirmNo').click();
+   assert.equal(await page.evaluate(()=>typeof window.repairBatch),'undefined');
+   await page.locator('#repairMusicBatch').click();await page.locator('#musicConfirmYes').click();
+   assert((await page.evaluate(()=>window.repairBatch)).length>0);
+   await page.evaluate(()=>batchRepairFinished());
    assert.equal(errors.length,0,errors.join('\n'));await page.close();
    console.log('Mobile UI passed at '+width+'px');
   }
