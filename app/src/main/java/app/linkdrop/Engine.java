@@ -301,6 +301,12 @@ final class Engine {
     static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,DirectProgress progress)throws Exception {
         if(connections<1||!hasAria(ctx))return false;
         JSONObject request=new JSONObject(format.toString());request.put("media",true);
+        String history=turboHistoryKey(ctx,format.optLong("media_size"));
+        android.content.SharedPreferences prefs=ctx.getSharedPreferences("turbo-history-v1",0);
+        long now=System.currentTimeMillis();
+        long age=now-prefs.getLong(history+".time",0);
+        int hint=age>=0&&age<7L*24*60*60*1000?prefs.getInt(history,0):0;
+        request.put("initial_connections",Math.max(0,Math.min(connections,hint)));
         JSONObject result=runDirect(ctx,task,folder,connections,progress,request);
         if(result.optBoolean("unsupported")){
             String reason=result.optString("reason","range validation or native engine unavailable");
@@ -308,7 +314,22 @@ final class Engine {
             progress.update(0,format.optLong("media_size"),"yt-dlp ("+reason+")");
             return false;
         }
+        int learned=result.optInt("preferred_connections",0);
+        if(connections>1&&learned>=1&&learned<=connections)
+            prefs.edit().putInt(history,learned).putLong(history+".time",System.currentTimeMillis()).apply();
         return true;
+    }
+
+    private static String turboHistoryKey(Context ctx,long bytes){
+        String network="unknown";int bandwidth=0;
+        try{
+            android.net.ConnectivityManager cm=ctx.getSystemService(android.net.ConnectivityManager.class);
+            android.net.Network n=cm==null?null:cm.getActiveNetwork();
+            android.net.NetworkCapabilities c=n==null?null:cm.getNetworkCapabilities(n);
+            if(c!=null){network=c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)?"wifi":c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)?"cellular":"other";
+                network+=c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)?"-unmetered":"-metered";bandwidth=c.getLinkDownstreamBandwidthKbps();}
+        }catch(RuntimeException ignored){}
+        return network+"-"+(bandwidth>=50000?"fast":bandwidth>=10000?"medium":"slow")+"-"+(bytes<=0?"unknown":bytes<50*TurboPolicy.MIB?"small":bytes<TurboPolicy.GIB?"medium":"large");
     }
 
     private static JSONObject runDirect(Context ctx,Task task,File folder,int connections,DirectProgress progress,JSONObject request)throws Exception{

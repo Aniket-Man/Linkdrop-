@@ -8,10 +8,12 @@ import threading
 
 
 class RangeAdmission:
-    def __init__(self, maximum):
+    def __init__(self, maximum, initial=0):
         self.cv = threading.Condition()
         self.maximum = maximum
-        self.target = min(2, maximum)
+        self.target = max(1,min(initial if initial>0 else 2, maximum))
+        self.observations = 0
+        self.learned = 0
         self.active = 0
         self.closed = False
         self.previous = 0
@@ -39,22 +41,29 @@ class RangeAdmission:
 
     def observe(self, rate):
         with self.cv:
-            if not rate or not self.active:
+            # A sample with fewer active ranges than the target is not comparable.
+            if not rate or self.active < self.target:
                 return
+            self.observations += 1
             if self.trial:
                 if rate < self.baseline * 1.05:
                     self.target -= 1
                 self.trial = False
                 self.hold = 2
+                if self.observations >= 3: self.learned = self.target
             elif self.previous and rate < self.previous * .65 and self.target > 1:
                 self.target -= 1
+                self.learned = 0
                 self.hold = 2
             elif self.hold:
                 self.hold -= 1
+                if self.observations >= 3: self.learned = self.target
             elif self.active == self.target and self.target < self.maximum:
                 self.baseline = rate
                 self.trial = True
                 self.target += 1
+            elif self.observations >= 3:
+                self.learned = self.target
             self.previous = rate
             self.cv.notify_all()
 
@@ -63,7 +72,7 @@ class RangeGateway(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 12
 
-    def __init__(self, url, etag, total, headers, ssl_context, maximum):
+    def __init__(self, url, etag, total, headers, ssl_context, maximum, initial=0):
         self.resource = url
         self.hash = digest(url)
         self.etag = etag
@@ -71,7 +80,7 @@ class RangeGateway(http.server.ThreadingHTTPServer):
         self.headers = headers
         self.tls = ssl_context
         self.token = "/" + secrets.token_urlsafe(32)
-        self.admission = RangeAdmission(maximum)
+        self.admission = RangeAdmission(maximum, initial)
         self.lock = threading.Lock()
         self.handled_bytes = 0
         self.failure = None
@@ -240,7 +249,7 @@ class GatewayRequest(http.server.BaseHTTPRequestHandler):
             self.server.admission.leave()
 
 
-def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None, media=False, yt_dlp="", reason=None):
+def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_size=0, media_headers=None, media=False, yt_dlp="", reason=None, initial=0):
     def unsupported(why):
         if reason is not None: reason.append(why)
         return None
@@ -286,7 +295,7 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         discard_acceleration(folder)
     record(checkpoint, identity)
     keep = False
-    gateway = RangeGateway(final, etag, total, {**headers, "Connection": "keep-alive"}, ssl_context, maximum)
+    gateway = RangeGateway(final, etag, total, {**headers, "Connection": "keep-alive"}, ssl_context, maximum, initial)
     process = thread = None
     parent = os.getpid()
     libc = ctypes.CDLL(None)
@@ -334,7 +343,8 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
                 raise failure
             now = time.monotonic()
             if now - last >= 5:
-                gateway.admission.observe((count - previous) / (now - last))
+                if count < total * .90:
+                    gateway.admission.observe((count - previous) / (now - last))
                 previous, last = count, now
             if now - last_report >= .5:
                 last_report = now
@@ -346,6 +356,9 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
             raise failure
         if process.returncode or not output.is_file() or output.stat().st_size != total or control.exists():
             return unsupported("native aria2 did not finish")
+        with gateway.admission.cv:
+            learned=gateway.admission.learned
+        if learned and maximum>1: details["preferred_connections"]=learned
         return output, total, details
     except Failure as error:
         keep = str(error) == "network"

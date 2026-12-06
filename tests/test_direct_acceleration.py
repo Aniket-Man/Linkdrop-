@@ -106,11 +106,26 @@ class HybridTest(unittest.TestCase):
         admission.observe(100)
         self.assertEqual(admission.target, 3)
         admission.observe(103)
+        self.assertEqual(admission.target, 3,"insufficient active ranges are not comparable")
+        admission.active=3
+        admission.observe(103)
         self.assertEqual(admission.target, 2)
+        admission.active=2
         admission.observe(45)
         self.assertEqual(admission.target, 1)
         admission.close()
         self.assertFalse(admission.enter())
+
+    def test_stable_learning_and_initial_hint(self):
+        admission=worker.RangeAdmission(4,initial=8)
+        self.assertEqual(admission.target,4)
+        admission.active=4
+        for _ in range(3): admission.observe(100)
+        self.assertEqual(admission.learned,4)
+        admission.observe(50)
+        self.assertEqual(admission.target,3)
+        self.assertEqual(admission.learned,0)
+        self.assertEqual(worker.RangeAdmission(2,initial=4).target,2)
 
     @unittest.skipUnless(ENGINE, "native aria2 fixture not installed")
     def test_parallel_ranges_and_checksum(self):
