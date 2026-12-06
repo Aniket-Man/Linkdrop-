@@ -63,3 +63,6 @@ Validation additions: controlled native aria2 live handoff with byte-for-byte in
 
 ## Integrated preview and comparison
 Cronet selection no longer depends on whether aria2 is installed; support also checks Android S extensions 7 on Android 12/13. Preview package disables production automatic update checks. Completed media jobs record the actual last selected video/audio transport, sampled network byte count and transfer duration, excluding extraction and finalization. Compare identical media, one active job, same network and battery state, three runs per mode, and distinguish network time from total time. No claimed performance advantage without device results.
+
+## v2.1.2 release
+Owner requested publication from the integrated candidate 1a17f916d4c43468cd6535d514b2c9a02064dd46 after development workflow 47693939067 completed successfully (application checks and native ARM64 TLS preview). Release independently rebuilds and signs, checks compatibility with v2.1.1 and includes corresponding aria2/OpenSSL source and licenses. The verified adaptive gateway remains default, direct TLS and Cronet are opt-in preview transports. Physical-device operation and actual speed gains remain unverified. Main remains unchanged.
