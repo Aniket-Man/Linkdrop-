@@ -299,7 +299,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();if(Transfers.hasQueued())startTransfers(null);if(updateOnOpen){updateOnOpen=false;js("openUpdates()");restoreUpdate(false);checkUpdates(true);}else{restoreUpdate(UpdateManager.prefs(MainActivity.this).getBoolean("autoUpdate",true));checkUpdates(false);}});}
         @JavascriptInterface public void tab(String tab){runOnUiThread(()->{openedDownloads="library".equals(tab);openedUpdates="updates".equals(tab);});}
         @JavascriptInterface public void searchMusic(String query,String kind,int request){runOnUiThread(()->{
-            if(query==null||query.trim().isEmpty()||query.length()>300||!("songs".equals(kind)||"videos".equals(kind)))return;
+            if(query==null||query.trim().isEmpty()||query.length()>300||!MusicCatalogue.validKind(kind))return;
             int seq=++catalogueGeneration;
             if(catalogueTask!=null)catalogueTask.cancel();
             Engine.Task job=new Engine.Task();catalogueTask=job;

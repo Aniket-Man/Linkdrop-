@@ -6,7 +6,50 @@ import sys
 
 ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
 
-def normalize(items):
+BROWSE = re.compile(r"^[A-Za-z0-9_-]{2,180}$")
+
+def collections(items, kind):
+    output, seen = [], set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        key = item.get("browseId")
+        title = item.get("title") or item.get("artist")
+        if not isinstance(key, str) or not BROWSE.fullmatch(key) or key in seen or not isinstance(title, str) or not title.strip():
+            continue
+        artists = ", ".join(a["name"] for a in (item.get("artists") or []) if isinstance(a, dict) and isinstance(a.get("name"), str))
+        output.append(dict(id=key, kind=kind, title=title[:400], artist=(artists or str(item.get("author") or ""))[:400], album=str(item.get("year") or "")[:30], duration=0))
+        seen.add(key)
+        if len(output) >= 30:
+            break
+    return output
+
+def browse(yt, key, kind):
+    if not BROWSE.fullmatch(key):
+        return []
+    if kind == "album":
+        data = yt.get_album(key)
+        tracks = data.get("tracks") or []
+        for track in tracks:
+            if isinstance(track, dict):
+                if not track.get("artists"):
+                    track["artists"] = data.get("artists") or []
+                if not track.get("album"):
+                    track["album"] = {"name": data.get("title") or ""}
+        return normalize(tracks, limit=100)
+    if kind == "playlist":
+        return normalize(yt.get_playlist(key[2:] if key.startswith("VL") else key, limit=100).get("tracks") or [], limit=100)
+    data = yt.get_artist(key)
+    def section(name):
+        value = data.get(name) or {}
+        return value.get("results") or [] if isinstance(value, dict) else []
+    tracks = section("songs")
+    for track in tracks:
+        if isinstance(track, dict) and not track.get("artists") and data.get("name"):
+            track["artists"] = [{"name": data["name"]}]
+    return normalize(tracks, limit=30) + collections(section("albums")+section("singles"), "album")
+
+def normalize(items, limit=20):
     result, seen = [], set()
     for item in items:
         if not isinstance(item, dict) or item.get("isAvailable") is False:
@@ -32,9 +75,9 @@ def normalize(items):
             album = {}
         result.append(dict(id=video_id, title=title[:400], artist=", ".join(artists)[:400],
                            album=str(album.get("name") or "")[:400],
-                           duration=max(0, min(int(duration), 86400))))
+                           duration=max(0, min(int(duration), 86400)), kind="song"))
         seen.add(video_id)
-        if len(result) >= 20:
+        if len(result) >= limit:
             break
     return result
 
@@ -42,7 +85,7 @@ def main():
     import requests
     from ytmusicapi import YTMusic
     query, kind = sys.argv[1:3]
-    if not 1 <= len(query) <= 300 or kind not in ("songs", "videos"):
+    if not 1 <= len(query) <= 300 or kind not in ("songs", "videos", "albums", "artists", "playlists", "album", "artist", "playlist"):
         print(json.dumps({"error": "invalid"}))
         return
     try:
@@ -53,7 +96,11 @@ def main():
                     response.raise_for_status()
             session.hooks["response"].append(check)
             yt = YTMusic(requests_session=session)
-            hits = normalize(yt.search(query, filter=kind, limit=15))
+            if kind in ("album", "artist", "playlist"):
+                hits = browse(yt, query, kind)
+            else:
+                found = yt.search(query, filter=kind, limit=15)
+                hits = normalize(found) if kind in ("songs", "videos") else collections(found, {"albums":"album","artists":"artist","playlists":"playlist"}[kind])
             print(json.dumps({"items": hits}, ensure_ascii=True))
     except requests.HTTPError as exc:
         code = exc.response.status_code if exc.response is not None else 0

@@ -291,24 +291,35 @@ function updateDownloadFailed(msg,paused=false){setUpdateState(paused?'paused':'
 $('navUpdates').onclick=$('quickUpdates').onclick=openUpdates;
 $('checkUpdate').onclick=()=>{updateChecking();Mobile.checkUpdate();};$('getUpdate').onclick=beginUpdate;$('installUpdate').onclick=()=>Mobile.installUpdate();$('cancelUpdate').onclick=()=>{setUpdateState('canceling');updateStatus('Canceling update download…');Mobile.cancelUpdate();};$('laterUpdate').onclick=()=>page('capture');
 $('promptNow').onclick=()=>{dismissUpdatePrompt();openUpdates();beginUpdate();};$('promptLater').onclick=()=>{dismissUpdatePrompt();};$('updatePrompt').onclick=e=>{if(e.target===$('updatePrompt'))dismissUpdatePrompt();};$('viewReleases').onclick=()=>Mobile.openReleases();
-let musicRequest=0,musicKind='songs';
+let musicRequest=0,musicKind='songs',musicBrowseStack=[],musicBrowseCurrent=null;
 function doMusicSearch(){
+ musicBrowseStack=[];musicBrowseCurrent=null;$('musicBrowseBack').hidden=true;$('musicResultsHeading').textContent='Search results';
  const q=$('musicSearch').value.trim();if(!q){$('musicSearch').focus();return;}
  $('musicSearchStatus').textContent='Searching music catalogue…';$('musicSearchResults').replaceChildren();
  Mobile.searchMusic(q,musicKind,++musicRequest);
 }
 $('musicSearchForm').onsubmit=e=>{e.preventDefault();doMusicSearch();};
 $('musicSearchKinds').onclick=e=>{const b=e.target.closest('[data-kind]');if(!b)return;musicKind=b.dataset.kind;for(const x of $('musicSearchKinds').querySelectorAll('button'))x.setAttribute('aria-pressed',String(x===b));if($('musicSearch').value.trim())doMusicSearch();};
+function openMusicCollection(item,restore=false){
+ if(!restore)musicBrowseStack.push(musicBrowseCurrent);
+ musicBrowseCurrent=item;$('musicBrowseBack').hidden=false;$('musicResultsHeading').textContent=item.title;
+ $('musicSearchResults').replaceChildren();$('musicSearchStatus').textContent='Loading collection…';
+ Mobile.searchMusic(item.id,item.kind,++musicRequest);
+}
+$('musicBrowseBack').onclick=()=>{
+ const prev=musicBrowseStack.pop();if(prev)openMusicCollection(prev,true);else doMusicSearch();
+};
 function musicSearchResults(request,items){
  if(request!==musicRequest||tab!=='explore')return;
  const root=$('musicSearchResults');root.replaceChildren();
- $('musicSearchStatus').textContent=items.length?items.length+' results · YouTube Music':'No songs found. Try a different title or artist.';
+ $('musicSearchStatus').textContent=items.length?items.length+' results · YouTube Music':'No available results. Try another search.';
  for(const item of items){
-   if(!/^[A-Za-z0-9_-]{11}$/.test(item.id))continue;
+   const collection=['album','artist','playlist'].includes(item.kind);
+   if(!(collection?/^[A-Za-z0-9_-]{2,180}$/:/^[A-Za-z0-9_-]{11}$/).test(item.id))continue;
    const row=el('button','music-search-result');row.type='button';
-   const tile=el('span','tile');tile.append(icon('audio'));const img=el('img','job-cover');img.alt='';img.loading='lazy';img.onerror=()=>img.remove();img.src='https://i.ytimg.com/vi/'+item.id+'/mqdefault.jpg';tile.append(img);
-   const text=el('span','music-search-copy');text.append(el('strong','',item.title),el('small','',[item.artist,item.album,item.duration?duration(item.duration):''].filter(Boolean).join(' · ')));
-   row.append(tile,text,icon('right'));row.onclick=()=>{if(view!=='home')reset();incoming('https://www.youtube.com/watch?v='+item.id);};root.append(row);
+   const tile=el('span','tile');tile.append(icon('audio'));const img=el('img','job-cover');img.alt='';img.loading='lazy';img.onerror=()=>img.remove();if(!collection){img.src='https://i.ytimg.com/vi/'+item.id+'/mqdefault.jpg';tile.append(img);}
+   const text=el('span','music-search-copy');text.append(el('strong','',item.title),el('small','',[item.artist,item.album,collection?item.kind:item.duration?duration(item.duration):''].filter(Boolean).join(' · ')));
+   row.append(tile,text,icon('right'));row.onclick=()=>{if(collection){openMusicCollection(item);return;}if(view!=='home')reset();incoming('https://www.youtube.com/watch?v='+item.id);};root.append(row);
  }
 }
 function musicSearchError(request,message){if(request!==musicRequest||tab!=='explore')return;$('musicSearchStatus').textContent=message;}

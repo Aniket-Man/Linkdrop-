@@ -13,8 +13,9 @@ final class MusicCatalogue {
     private static final LinkedHashMap<String,Hit> cache=new LinkedHashMap<String,Hit>(16,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<String,Hit> entry){return size()>24;}
     };
+    static boolean validKind(String kind){return Arrays.asList("songs","videos","albums","artists","playlists","album","artist","playlist").contains(kind);}
     static JSONArray search(Context ctx,Engine.Task task,String query,String kind)throws Exception{
-        task.check();String key=kind+"|"+query.trim().toLowerCase(Locale.ROOT);
+        task.check();String key=kind+"|"+(kind.endsWith("s")?query.trim().toLowerCase(Locale.ROOT):query.trim());
         synchronized(cache){
             Hit h=cache.get(key);
             if(h!=null&&android.os.SystemClock.elapsedRealtime()-h.time<TTL)return new JSONArray(h.raw);

@@ -218,7 +218,7 @@ final class Engine {
         }finally{requests.release();}
     }
     static JSONObject catalogue(Context ctx,Task task,String query,String kind)throws Exception{
-        if(query==null||query.trim().isEmpty()||query.length()>300||!("songs".equals(kind)||"videos".equals(kind)))throw new IOException("Invalid music search.");
+        if(query==null||query.trim().isEmpty()||query.length()>300||!MusicCatalogue.validKind(kind))throw new IOException("Invalid music search.");
         enter(task,requests);
         try{
             File home=setup(ctx),runtime=galleryHome(ctx,home);task.check();

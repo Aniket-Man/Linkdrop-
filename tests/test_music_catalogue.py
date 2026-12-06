@@ -6,3 +6,19 @@ fixture=[{"videoId":"abcdefghijk","title":"আমার গান","artists":[{"
 hits=normalize(fixture)
 assert len(hits)==1 and hits[0]["duration"]==245 and hits[0]["title"]=="আমার গান" and hits[0]["album"]=="Album"
 print("Music catalogue normalization checks passed")
+
+api=runpy.run_path(str(root/"app/src/main/assets/music_catalogue.py"))
+assert api["collections"]([{"browseId":"MPREabc","title":"Album","artists":[{"name":"Artist"}]}],"album")[0]["kind"]=="album"
+class Fixture:
+    def get_album(self, key):
+        return {"title":"Album","artists":[{"name":"Artist"}],"tracks":[{"videoId":"abcdefghijk","title":"Song","duration":"3:00"}]}
+    def get_playlist(self, key, limit):
+        assert key=="PLabc" and limit==100
+        return {"tracks":fixture}
+    def get_artist(self, key):
+        return {"name":"Artist","songs":{"results":fixture},"albums":{"results":[{"browseId":"MPREabc","title":"Album"}]}}
+assert api["browse"](Fixture(),"MPREabc","album")[0]["artist"]=="Artist"
+assert len(api["browse"](Fixture(),"VLPLabc","playlist"))==1
+assert len(api["browse"](Fixture(),"UCabc","artist"))==2
+assert api["browse"](Fixture(),"../bad","album")==[]
+print("Collection browsing checks passed")
