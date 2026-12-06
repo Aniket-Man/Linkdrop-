@@ -342,9 +342,6 @@ public class MainActivity extends Activity {
                 finally{runOnUiThread(()->{updateDownloading=false;updateCancel=null;});}});
         });}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->{try{UpdateManager.install(MainActivity.this);}catch(Exception ex){message(ex.getMessage());}});}
-        @JavascriptInterface public boolean getAcceleration(){return Engine.hasAria(MainActivity.this)&&getSharedPreferences("settings",0).getBoolean("accelerated",false);}
-        @JavascriptInterface public boolean hasAcceleration(){return Engine.hasAria(MainActivity.this);}
-        @JavascriptInterface public void setAcceleration(boolean enabled){getSharedPreferences("settings",0).edit().putBoolean("accelerated",enabled&&Engine.hasAria(MainActivity.this)).apply();}
         @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",5);}
         @JavascriptInterface public void setParallel(int n){if(n==1||n==2||n==3||n==5){getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();runOnUiThread(()->{if(Transfers.hasQueued())startTransfers(null);});}}
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}

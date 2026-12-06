@@ -164,46 +164,6 @@ final class Engine {
         enter(task,downloads);
         try{return runRaw(ctx,task,args,progress);}finally{downloads.release();}
     }
-    static boolean hasAria(Context ctx){return new File(ctx.getApplicationInfo().nativeLibraryDir,"libaria2c.so").canExecute();}
-    /** Only use a single, exact-size public HTTPS format from the current extractor response. */
-    static boolean accelerated(Context ctx,Task task,String raw,String selector,File folder)throws Exception{
-        if(!hasAria(ctx)||raw==null||!selector.matches("[0-9]{1,6}"))return false;
-        JSONObject info=new JSONObject(raw);JSONArray formats=info.optJSONArray("formats");if(formats==null)return false;
-        JSONObject selected=null;
-        for(int i=0;i<formats.length();i++){JSONObject item=formats.optJSONObject(i);if(item!=null&&selector.equals(item.optString("format_id"))){selected=item;break;}}
-        if(selected==null||selected.optBoolean("has_drm")||!selected.optString("protocol").matches("https?")||selected.optLong("filesize")<32L*1024*1024)return false;
-        String ext=selected.optString("ext"),url=selected.optString("url");if(!ext.matches("[A-Za-z0-9]{1,8}")||!AriaPolicy.safeUrl(url))return false;
-        JSONObject headers=selected.optJSONObject("http_headers");if(headers==null)headers=info.optJSONObject("http_headers");
-        ArrayList<String> safeHeaders=new ArrayList<>();
-        if(headers!=null)for(Iterator<String> keys=headers.keys();keys.hasNext();){
-            String k=keys.next(),value=headers.optString(k);
-            if(!AriaPolicy.safeHeader(k,value))return false;
-            safeHeaders.add("--header="+k+": "+value);
-        }
-        File output=new File(folder,"media."+ext);
-        if(output.exists()||new File(folder,output.getName()+".aria2").exists())return false;
-        File[] files=folder.listFiles();if(files!=null)for(File f:files)if(f.getName().endsWith(".part"))return false;
-        // Do not mix native yt-dlp partial state with a multi-connection aria2 file.
-        new File(folder,"resume.identity").delete();
-        enter(task,downloads);
-        try{
-            File home=setup(ctx);String exe=new File(ctx.getApplicationInfo().nativeLibraryDir,"libaria2c.so").getPath();
-            List<String> args=new ArrayList<>(Arrays.asList(exe,"--no-conf=true","--enable-rpc=false","--check-certificate=true","--ca-certificate="+new File(home,"python/usr/etc/tls/cert.pem").getPath(),"--max-connection-per-server=2","--split=2","--min-split-size=16M","--max-tries=1","--connect-timeout=10","--timeout=20","--file-allocation=none","--allow-overwrite=false","--auto-file-renaming=false","--continue=false","--follow-torrent=false","--follow-metalink=false","--console-log-level=warn","--summary-interval=0","--show-console-readout=false","--download-result=hide","--dir="+folder.getPath(),"--out="+output.getName()));
-            args.addAll(safeHeaders);args.add("--");args.add(url);
-            ProcessBuilder pb=new ProcessBuilder(args).redirectErrorStream(true);configure(ctx,home,pb);
-            Process process=pb.start();StringBuilder err=new StringBuilder();
-            try{task.attach(process);try(BufferedReader in=reader(process.getInputStream())){
-                String line;while((line=in.readLine())!=null){task.check();if(err.length()>12000)err.delete(0,6000);err.append(line).append('\n');}
-            }
-                int code=process.waitFor();task.check();
-                if(code!=0){String reason=err.toString().toLowerCase(Locale.ROOT);if(reason.contains("status=429")||reason.contains("status code 429")||reason.contains("too many requests"))throw new IOException("Media server is temporarily limiting requests. Retry later. (LD-RATE)");
-                    if(reason.contains("status=403")||reason.contains("status code 403"))throw new IOException("Media server declined this request. (LD-HTTP)");
-                    throw new IOException("Experimental accelerated download failed. Disable acceleration or retry later. (LD-ENGINE)");}
-                if(output.length()!=selected.optLong("filesize"))throw new IOException("Accelerated transfer size verification failed. (LD-ENGINE)");
-                return true;
-            }finally{task.detach(process);process.destroyForcibly();}
-        }finally{downloads.release();}
-    }
     private static String runRaw(Context ctx, Task task, List<String> args, Line progress) throws Exception {
         task.check();
         File home = setup(ctx);

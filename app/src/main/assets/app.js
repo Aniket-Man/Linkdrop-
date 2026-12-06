@@ -297,7 +297,6 @@ document.addEventListener('keydown',e=>{if($('overlay').hidden)return;if(e.key==
 $('linkform').onsubmit=e=>{e.preventDefault();analyze();};$('change').onclick=reset;$('paste').onclick=()=>Mobile.paste();$('tryLookup').onclick=analyze;
 for(const m of ['video','audio'])$(m+'Mode').onclick=()=>{mode=m;renderFormats();};
 $('download').onclick=()=>{if(!data||$('download').disabled)return;queueChoice(selection[mode],false);};
-$('acceleratedOption').hidden=!Mobile.hasAcceleration();$('accelerated').checked=!!Mobile.getAcceleration();$('accelerated').onchange=()=>Mobile.setAcceleration($('accelerated').checked);
 $('parallel').value=String(Mobile.getParallel());$('parallel').onchange=()=>Mobile.setParallel(Number($('parallel').value));
 $('link').addEventListener('paste',()=>{clearTimeout(pasteTimer);pasteTimer=setTimeout(()=>{if(/(?:youtu\.be|youtube\.com|open\.spotify\.com|instagram\.com|x\.com|twitter\.com)/i.test($('link').value))analyze();},100);});
 let availableUpdate=null,updateChannel='stable',updateState='idle',pendingPopup=false,popupSeen=0,lastBytes=0,lastStamp=0,updateRate=0;

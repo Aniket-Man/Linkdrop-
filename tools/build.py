@@ -9,7 +9,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "app/src/main"
 CACHE = ROOT / ".runtime-cache"
 ARTIFACTS = {
-    "aria2-android.zip": ("https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-aarch64-linux-android-build1.zip","a22d18b621f06025926f581875b094e89899fda123a7d2286fe5841e1b4e13a1"),
     "rapidfuzz.tar.gz": ("https://files.pythonhosted.org/packages/d3/28/9d808fe62375b9aab5ba92fa9b29371297b067c2790b2d7cda648b1e2f8d/rapidfuzz-3.14.3.tar.gz","2491937177868bc4b1e469087601d53f925e8d270ccc21e07404b4b5814b7b5f"),
     "mutagen.whl": ("https://files.pythonhosted.org/packages/b0/7a/620f945b96be1f6ee357d211d5bf74ab1b7fe72a9f1525aafbfe3aee6875/mutagen-1.47.0-py3-none-any.whl","edd96f50c5907a9539d8e5bba7245f62c9f520aef333d13392a79a4f70aca719"),
     "library.aar": ("https://repo.maven.apache.org/maven2/io/github/junkfood02/youtubedl-android/library/0.18.1/library-0.18.1.aar","579b5fb480892b1abc2b218c2089699d52759cc8d7ba256bf876453f0365faef"),
@@ -143,15 +142,6 @@ def main():
                 if not any('yt_dlp_ejs/' in name for name in z.namelist()):
                     raise ValueError('Missing bundled yt-dlp-ejs scripts')
             apk.write(extractor,'assets/yt-dlp.pyz',compress_type=zipfile.ZIP_STORED)
-            if options.abi=='arm64-v8a':
-                with zipfile.ZipFile(fetch('aria2-android.zip')) as z:
-                    prefix='aria2-1.37.0-aarch64-linux-android-build1/'
-                    binary=z.read(prefix+'aria2c')
-                    if hashlib.sha256(binary).hexdigest()!='9397aac0de54c8c15b8166486eb80bfe27937bd6d6b6af4bb8383b155213bec1' or binary[:6]!=b'\x7fELF\x02\x01' or int.from_bytes(binary[18:20],'little')!=183:
-                        raise ValueError('Unexpected aria2 Android binary')
-                    apk.writestr('lib/arm64-v8a/libaria2c.so',binary)
-                    for name in ('COPYING','LICENSE.OpenSSL','AUTHORS','README.android'):
-                        apk.writestr('assets/licenses/aria2-'+name,z.read(prefix+name))
             for module in ('library.aar','ffmpeg.aar'):
                 with zipfile.ZipFile(fetch(module)) as aar:
                     for entry in aar.namelist():
