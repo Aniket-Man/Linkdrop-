@@ -230,7 +230,15 @@ function drawJob(){
  if(done&&music){const report=el('div','detail-report');report.append(el('h3','','Saved music extras'));const names={embeddedLyrics:'Embedded lyrics',lrc:'Synced lyrics (.lrc)',txt:'Plain lyrics (.txt)',cover:'Album artwork',jpg:'Separate cover (.jpg)'};Object.entries(names).forEach(([k,label])=>{const v=assets[k];if(v){const r=el('div','report-row');r.append(el('span','',label),el('strong','',v));report.append(r);}});if(assets.lyricsSource)report.append(el('small','','Lyrics source: '+assets.lyricsSource));if(assets.lyricsError)report.append(el('small','',assets.lyricsError));if(assets.embedError)report.append(el('p','detail-warning',assets.embedError));if(assets.repair)report.append(el('p','',assets.repair));
  if(['failed','unverified','unavailable'].includes(assets.embeddedLyrics)&&(assets.lrc==='saved'||assets.txt==='saved')){const repair=el('button','primary repair-lyrics','Repair lyrics');repair.type='button';repair.onclick=()=>{if(!confirm('Create a repaired copy using saved lyrics? Your original audio will be kept.'))return;repair.disabled=true;repair.textContent='Repairing lyrics…';Mobile.repairLyrics(j.id);};report.append(repair);}if(!Object.keys(assets).length)report.append(el('p','','No verification report for this older download.'));root.append(report);}
  if(j.message)root.append(el('p','detail-warning',j.message));
- if(matchFailed&&String(j.message||'').includes('Choose a permitted direct YouTube link')){
+ if(matchFailed&&Array.isArray(j.matchSuggestions)&&j.matchSuggestions.length){
+    const suggestions=el('div','detail-report');suggestions.append(el('h3','','Suggested recordings'),el('p','','Automatic matching was uncertain. Review the title, artist and duration before choosing.'));
+    for(const c of j.matchSuggestions){if(!/^[A-Za-z0-9_-]{11}$/.test(c.id))continue;
+      const choice=el('button','music-search-result');const copy=el('span','music-search-copy');
+      copy.append(el('strong','',c.title),el('small','',[c.artist,c.duration?duration(c.duration):''].filter(Boolean).join(' · ')));
+      choice.append(copy,icon('right'));choice.onclick=()=>{if(confirm('Use this recording? '+c.title)){Mobile.chooseMusicSource(j.id,'https://www.youtube.com/watch?v='+c.id);setTimeout(refreshJobs,150);}};suggestions.append(choice);
+    }root.append(suggestions);
+  }
+  if(matchFailed&&String(j.message||'').includes('Choose a permitted direct YouTube link')){
    const manual=el('button','smallbtn','Choose matching audio');manual.type='button';
    const form=el('div','detail-report');form.hidden=true;
    const field=el('input','');field.type='url';field.placeholder='https://www.youtube.com/watch?v=…';field.setAttribute('aria-label','Matching YouTube video link');field.autocomplete='off';

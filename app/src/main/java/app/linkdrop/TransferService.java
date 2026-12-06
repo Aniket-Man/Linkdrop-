@@ -333,6 +333,7 @@ public class TransferService extends Service {
             synchronized(this) {
                 if("active".equals(j.optString("state"))){
                     String reason=e.getMessage()==null?"Download interrupted. Try again.":e.getMessage();
+                    if(e instanceof Music.MatchMiss)Transfers.matchSuggestions(this,id,((Music.MatchMiss)e).candidates);
                     JSONObject failedOption=j.optJSONObject("option");
                     if(failedOption!=null&&"music".equals(failedOption.optString("mode"))&&(reason.contains("(LD-UNAVAILABLE)")||reason.contains("(LD-FORMAT)"))){
                         Music.forgetMatch(this,failedOption.optJSONObject("track"));

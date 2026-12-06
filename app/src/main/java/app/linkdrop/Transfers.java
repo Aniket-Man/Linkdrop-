@@ -103,7 +103,7 @@ final class Transfers {
     static synchronized boolean retry(Context ctx,String id) {
         JSONObject j=get(id);
         if (j==null||j.optString("url").equals("local:whatsapp")||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
-        put(j,"state","queued"); j.remove("message");j.remove("assets");j.remove("summary"); save(ctx); return true;
+        put(j,"state","queued"); j.remove("message");j.remove("assets");j.remove("summary");j.remove("matchSuggestions"); save(ctx); return true;
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
         JSONObject j=get(id); if (j==null) return;
@@ -111,6 +111,9 @@ final class Transfers {
     }
     static synchronized void repaired(Context ctx,String id,Uri uri,JSONObject report){
         JSONObject j=get(id);if(j==null)return;put(j,"uri",uri.toString());put(j,"assets",report);put(j,"message","Lyrics repaired in a new copy. Original audio retained.");save(ctx);
+    }
+    static synchronized void matchSuggestions(Context ctx,String id,JSONArray items){
+        JSONObject j=get(id);if(j!=null){put(j,"matchSuggestions",items);save(ctx);}
     }
     static synchronized void summary(Context ctx,String id,JSONObject summary){
         JSONObject j=get(id);if(j!=null){put(j,"summary",summary);save(ctx);}

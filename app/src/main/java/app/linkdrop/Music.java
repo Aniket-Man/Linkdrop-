@@ -384,6 +384,10 @@ final class Music {
             try{android.content.SharedPreferences prefs=ctx.getSharedPreferences("music-matches",0);JSONObject all=new JSONObject(prefs.getString("v1","{}"));all.remove(key);prefs.edit().putString("v1",all.toString()).apply();}catch(Exception ignored){}
         }
     }
+    static final class MatchMiss extends IOException{
+        final JSONArray candidates;
+        MatchMiss(JSONArray candidates){super("No confident audio match. Review suggested recordings or retry. (LD-MATCH)");this.candidates=candidates;}
+    }
     static String resolve(Context ctx,Engine.Task task,JSONObject t)throws Exception{return resolve(ctx,task,t,()->{});}
     static String resolve(Context ctx,Engine.Task task,JSONObject t,Runnable onFallback)throws Exception{
         enrich(t,task);String artist=t.getString("artist"),title=t.getString("title");
@@ -439,7 +443,15 @@ final class Music {
                     synchronized(resolved){resolved.put(cacheKey,url);}return url;
                 }
             }
-            throw new IOException("No confident audio match in the available music catalogues. Retry this song later. (LD-MATCH)");
+            JSONArray suggestions=new JSONArray();
+            ArrayList<JSONObject> ranked=new ArrayList<>(candidates.values());
+            ranked.sort((x,y)->Integer.compare(scores.getOrDefault(y.optString("id"),-1),scores.getOrDefault(x.optString("id"),-1)));
+            for(JSONObject c:ranked){
+                if(suggestions.length()>=8)break;
+                if(c.optString("title").isEmpty())continue;
+                suggestions.put(Video.obj("id",c.optString("id"),"title",c.optString("title"),"artist",c.optString("channel",c.optString("uploader")),"duration",c.optLong("duration")));
+            }
+            throw new MatchMiss(suggestions);
         }finally{fallbackSlots.release();}
     }
 }
