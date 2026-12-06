@@ -197,8 +197,8 @@ final class Engine {
         } finally { task.detach(p); p.destroy(); }
     }
     private static synchronized File galleryHome(Context ctx,File home)throws IOException{
-        File target=new File(home,"gallery-runtime-1.32.22");
-        if(new File(target,"gallery_dl/__main__.py").isFile()&&new File(target,"certifi/cacert.pem").isFile())return target;
+        File target=new File(home,"gallery-runtime-1.32.22-ytm-1.12.4");
+        if(new File(target,"gallery_dl/__main__.py").isFile()&&new File(target,"ytmusicapi/__init__.py").isFile()&&new File(target,"certifi/cacert.pem").isFile())return target;
         remove(target);target.mkdirs();String prefix=target.getCanonicalPath()+File.separator;
         try(java.util.zip.ZipInputStream z=new java.util.zip.ZipInputStream(ctx.getAssets().open("gallery-runtime.zip"))){java.util.zip.ZipEntry e;
             while((e=z.getNextEntry())!=null){File dest=new File(target,e.getName());if(!dest.getCanonicalPath().startsWith(prefix))throw new IOException("Invalid gallery runtime.");if(e.isDirectory()){dest.mkdirs();continue;}dest.getParentFile().mkdirs();try(OutputStream out=new FileOutputStream(dest)){copy(z,out);}}
@@ -215,6 +215,39 @@ final class Engine {
             try(BufferedReader in=reader(process.getInputStream())){StringBuilder data=new StringBuilder();String line;while((line=in.readLine())!=null){task.check();if(data.length()+line.length()>8_000_000)throw new IOException("Social metadata too large.");data.append(line).append('\n');}
                 int code=process.waitFor();stderr.join();task.check();if(code!=0)throw new IOException(Social.safeError(err.toString()));return data.toString();
             }finally{task.detach(process);process.destroyForcibly();}
+        }finally{requests.release();}
+    }
+    static JSONObject catalogue(Context ctx,Task task,String query,String kind)throws Exception{
+        if(query==null||query.trim().isEmpty()||query.length()>300||!("songs".equals(kind)||"videos".equals(kind)))throw new IOException("Invalid music search.");
+        enter(task,requests);
+        try{
+            File home=setup(ctx),runtime=galleryHome(ctx,home);task.check();
+            String script;
+            try(InputStream in=ctx.getAssets().open("music_catalogue.py")){script=text(in);}
+            ProcessBuilder pb=new ProcessBuilder(ctx.getApplicationInfo().nativeLibraryDir+"/libpython.so","-u","-c",script,query,kind);
+            configure(ctx,home,pb);pb.environment().put("PYTHONPATH",runtime.getPath());pb.environment().put("REQUESTS_CA_BUNDLE",new File(runtime,"certifi/cacert.pem").getPath());
+            pb.redirectErrorStream(true);
+            Process process=pb.start();
+            java.util.concurrent.ScheduledExecutorService timer=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+            java.util.concurrent.ScheduledFuture<?> deadline=timer.schedule(()->process.destroyForcibly(),35,java.util.concurrent.TimeUnit.SECONDS);
+            try{
+                task.attach(process);StringBuilder raw=new StringBuilder();
+                try(BufferedReader in=reader(process.getInputStream())){
+                    String line;while((line=in.readLine())!=null){task.check();if(raw.length()+line.length()>500000)throw new IOException("Music catalogue response too large.");raw.append(line).append('\n');}
+                }
+                int status=process.waitFor();task.check();
+                if(status!=0)throw new IOException("Music catalogue unavailable. Try again. (LD-NETWORK)");
+                JSONObject data=null;
+                for(String line:raw.toString().split("\n"))try{JSONObject candidate=new JSONObject(line);if(candidate.has("items")||candidate.has("error"))data=candidate;}catch(org.json.JSONException ignored){}
+                if(data==null)throw new IOException("Music catalogue response unavailable.");
+                switch(data.optString("error")){
+                    case "rate":throw new IOException("Music catalogue is temporarily rate limited. Retry later. (LD-RATE)");
+                    case "access":throw new IOException("Music catalogue declined the request. (LD-ACCESS)");
+                    case "network":throw new IOException("Music catalogue connection interrupted. (LD-NETWORK)");
+                    case "":return data;
+                    default:throw new IOException("Music catalogue unavailable. Try again.");
+                }
+            }finally{deadline.cancel(false);timer.shutdownNow();task.detach(process);process.destroyForcibly();}
         }finally{requests.release();}
     }
     private static void configure(Context ctx,File home,ProcessBuilder pb) {

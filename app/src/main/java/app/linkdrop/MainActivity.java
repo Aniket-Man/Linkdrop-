@@ -25,6 +25,8 @@ public class MainActivity extends Activity {
     private String incoming,lookupUrl;
     private volatile JSONObject media;
     private Engine.Task lookup;
+    private Engine.Task catalogueTask;
+    private int catalogueGeneration;
     private final ExecutorService pool=Executors.newFixedThreadPool(3);
     private final ExecutorService playlistArtwork=Executors.newSingleThreadExecutor();
     private int generation;
@@ -296,6 +298,20 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public void ready(){runOnUiThread(()->{ready=true;dispatch();if(Transfers.hasQueued())startTransfers(null);if(updateOnOpen){updateOnOpen=false;js("openUpdates()");restoreUpdate(false);checkUpdates(true);}else{restoreUpdate(UpdateManager.prefs(MainActivity.this).getBoolean("autoUpdate",true));checkUpdates(false);}});}
         @JavascriptInterface public void tab(String tab){runOnUiThread(()->{openedDownloads="library".equals(tab);openedUpdates="updates".equals(tab);});}
+        @JavascriptInterface public void searchMusic(String query,String kind,int request){runOnUiThread(()->{
+            if(query==null||query.trim().isEmpty()||query.length()>300||!("songs".equals(kind)||"videos".equals(kind)))return;
+            int seq=++catalogueGeneration;
+            if(catalogueTask!=null)catalogueTask.cancel();
+            Engine.Task job=new Engine.Task();catalogueTask=job;
+            pool.submit(()->{
+                try{JSONArray items=MusicCatalogue.search(getApplicationContext(),job,query,kind);
+                    runOnUiThread(()->{if(seq==catalogueGeneration)js("musicSearchResults("+request+","+items+")");});
+                }catch(Exception ex){String reason=ex.getMessage()==null?"Music search unavailable.":ex.getMessage();
+                    runOnUiThread(()->{if(seq==catalogueGeneration)js("musicSearchError("+request+","+JSONObject.quote(reason)+")");});
+                }
+            });
+        });}
+        @JavascriptInterface public void cancelMusicSearch(){runOnUiThread(()->{catalogueGeneration++;if(catalogueTask!=null)catalogueTask.cancel();});}
         @JavascriptInterface public void inspect(String value){runOnUiThread(()->MainActivity.this.inspect(value));}
         @JavascriptInterface public void clear(){runOnUiThread(()->{generation++;if(lookup!=null)lookup.cancel();media=null;lookupUrl=null;});}
         @JavascriptInterface public void paste(){runOnUiThread(()->{
@@ -347,5 +363,5 @@ public class MainActivity extends Activity {
     @Override public void onBackPressed() {
         web.evaluateJavascript("window.goBack && goBack()",value->{if(!"true".equals(value))super.onBackPressed();});
     }
-    @Override protected void onDestroy(){generation++;ready=false;if(updateCancel!=null)updateCancel.set(true);if(lookup!=null)lookup.cancel();playlistArtwork.shutdownNow();statusPool.shutdownNow();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
+    @Override protected void onDestroy(){generation++;ready=false;if(updateCancel!=null)updateCancel.set(true);if(lookup!=null)lookup.cancel();if(catalogueTask!=null)catalogueTask.cancel();playlistArtwork.shutdownNow();statusPool.shutdownNow();pool.shutdownNow();updatePool.shutdownNow();web.removeJavascriptInterface("Mobile");web.destroy();super.onDestroy();}
 }

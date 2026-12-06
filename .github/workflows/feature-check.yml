@@ -1,7 +1,7 @@
 name: LinkDrop 1.4 development checks
 on:
   push:
-    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel']
+    branches: ['feature/linkdrop-1.4.0', 'feature/smart-matching-parallel', 'feature/music-discovery-performance']
 permissions:
   contents: read
 jobs:
@@ -21,7 +21,8 @@ jobs:
           python3 tests/test_lookup_worker.py
           python3 tests/test_no_cooldown.py
           python3 tests/test_parallel_fallback.py
-          python3 -m py_compile tools/build.py
+          python3 tests/test_music_catalogue.py
+          python3 -m py_compile tools/build.py app/src/main/assets/music_catalogue.py
           for f in app/src/main/assets/{app,status,social}.js; do node --check "$f"; done
       - name: Existing and new mobile UI checks
         run: |

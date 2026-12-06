@@ -110,6 +110,7 @@ public class TransferService extends Service {
             getSystemService(NotificationManager.class).notify(NOTIFY,notice(count>1?"Linkdrop · "+count+" downloads":title,stage+(pct<0?"":" · "+pct+"%"),count>1?-1:pct));
         }
     }
+    private synchronized int activeCount(){return Math.max(1,active.size());}
     private int fragmentWorkers() {
         try {
             android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
@@ -174,7 +175,7 @@ public class TransferService extends Service {
             final boolean video="video".equals(o.optString("mode"));
             final boolean split=video&&o.optString("selector").contains("+");
             update(id,title,video?"Downloading video":"Downloading audio",-1,true);
-            int fragments=Math.max(1,fragmentWorkers()/slots());
+            int fragments=Math.max(1,Math.min(3,fragmentWorkers()/activeCount()));
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
             Engine.Line listener=line -> {
@@ -325,12 +326,17 @@ public class TransferService extends Service {
             }
             Transfers.summary(this,id,Video.obj("speed",stats.average(),"downloaded",DownloadStats.size(file.length()),"eta",stats.elapsed(SystemClock.elapsedRealtime())));
             Transfers.assets(this,id,report);
+            if(music&&o.optString("manualSource").isEmpty())Music.rememberDownloaded(this,track,source);
             Transfers.state(this,id,"done",warning.trim());
             try{completion(id,title,audio);}catch(RuntimeException ignored){/* Notification failure cannot invalidate a saved download. */}
         } catch(Exception e) {
             synchronized(this) {
                 if("active".equals(j.optString("state"))){
                     String reason=e.getMessage()==null?"Download interrupted. Try again.":e.getMessage();
+                    JSONObject failedOption=j.optJSONObject("option");
+                    if(failedOption!=null&&"music".equals(failedOption.optString("mode"))&&(reason.contains("(LD-UNAVAILABLE)")||reason.contains("(LD-FORMAT)"))){
+                        Music.forgetMatch(this,failedOption.optJSONObject("track"));
+                    }
                     Transfers.state(this,id,stopping?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":reason);
                     // A real server rate limit is not a reason to hammer the rest of a batch.
                     // No timer or automatic retry; the user can explicitly retry later.

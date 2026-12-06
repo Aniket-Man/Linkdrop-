@@ -350,10 +350,45 @@ final class Music {
     private static final Map<String,String> resolved=new LinkedHashMap<String,String>(16,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<String,String> e){return size()>32;}
     };
+    private static String matchKey(JSONObject t){return t.optString("trackUrl")+"|"+t.optString("artist")+"|"+t.optString("title")+"|"+t.optLong("duration");}
+    private static final long MATCH_TTL=7L*24*60*60*1000;
+    private static final Object diskMatchLock=new Object();
+    private static String diskMatch(Context ctx,String key){
+        synchronized(diskMatchLock){
+            try{
+                JSONObject all=new JSONObject(ctx.getSharedPreferences("music-matches",0).getString("v1","{}"));
+                JSONObject hit=all.optJSONObject(key);
+                if(hit!=null&&System.currentTimeMillis()-hit.optLong("time")>=0&&System.currentTimeMillis()-hit.optLong("time")<MATCH_TTL){
+                    String url=hit.optString("url");if(url.matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}"))return url;
+                }
+            }catch(Exception ignored){}
+            return null;
+        }
+    }
+    static void rememberDownloaded(Context ctx,JSONObject t,String url){
+        if(t==null||!url.matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}"))return;
+        synchronized(diskMatchLock){
+            try{
+                android.content.SharedPreferences prefs=ctx.getSharedPreferences("music-matches",0);
+                JSONObject all=new JSONObject(prefs.getString("v1","{}"));
+                all.put(matchKey(t),Video.obj("url",url,"time",System.currentTimeMillis()));
+                while(all.length()>128){String oldest=null;long time=Long.MAX_VALUE;Iterator<String> keys=all.keys();while(keys.hasNext()){String k=keys.next();JSONObject h=all.optJSONObject(k);long at=h==null?0:h.optLong("time");if(at<time){time=at;oldest=k;}}if(oldest==null)break;all.remove(oldest);}
+                prefs.edit().putString("v1",all.toString()).apply();
+            }catch(Exception ignored){}
+        }
+    }
+    static void forgetMatch(Context ctx,JSONObject t){
+        if(t==null)return;String key=matchKey(t);
+        synchronized(resolved){resolved.remove(key);}
+        synchronized(diskMatchLock){
+            try{android.content.SharedPreferences prefs=ctx.getSharedPreferences("music-matches",0);JSONObject all=new JSONObject(prefs.getString("v1","{}"));all.remove(key);prefs.edit().putString("v1",all.toString()).apply();}catch(Exception ignored){}
+        }
+    }
     static String resolve(Context ctx,Engine.Task task,JSONObject t)throws Exception{return resolve(ctx,task,t,()->{});}
     static String resolve(Context ctx,Engine.Task task,JSONObject t,Runnable onFallback)throws Exception{
         enrich(t,task);String artist=t.getString("artist"),title=t.getString("title");
-        String cacheKey=t.optString("trackUrl")+"|"+artist+"|"+title+"|"+t.optLong("duration");
+        String cacheKey=matchKey(t);
+        String persisted=diskMatch(ctx,cacheKey);if(persisted!=null)return persisted;
         synchronized(resolved){String saved=resolved.get(cacheKey);if(saved!=null)return saved;}
         JSONObject search=search(ctx,task,"ytsearch5:"+artist+" "+title+" official audio");
         JSONArray entries=search.optJSONArray("entries");if(entries!=null)for(int i=0;i<entries.length();i++){
@@ -365,6 +400,16 @@ final class Music {
         while(!fallbackSlots.tryAcquire(250,java.util.concurrent.TimeUnit.MILLISECONDS))task.check();
         try{
             task.check();
+            // Independent public music catalogue first, before spending more generic search requests.
+            try{
+                String musicMatch=MusicCatalogue.match(ctx,task,t);
+                if(musicMatch!=null){synchronized(resolved){resolved.put(cacheKey,musicMatch);}return musicMatch;}
+            }catch(IOException ex){
+                task.check();
+                String reason=ex.getMessage();
+                if(RequestGate.requiresUserRetry(reason)||(reason!=null&&reason.contains("(LD-ACCESS)")))throw ex;
+                // A transient catalogue outage is not a match; the original generic fallback remains available.
+            }
             Map<String,JSONObject> candidates=new LinkedHashMap<>();
             for(String query:MatchFallback.queries(title,artist,t.optString("album"))){
                 task.check();
@@ -394,7 +439,7 @@ final class Music {
                     synchronized(resolved){resolved.put(cacheKey,url);}return url;
                 }
             }
-            throw new IOException("No confident audio match after advanced search. Choose a permitted direct YouTube link or retry this song. (LD-MATCH)");
+            throw new IOException("No confident audio match in the available music catalogues. Retry this song later. (LD-MATCH)");
         }finally{fallbackSlots.release();}
     }
 }

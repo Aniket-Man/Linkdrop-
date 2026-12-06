@@ -49,7 +49,7 @@ def gallery_runtime(directory):
                     if name.startswith('/') or '..' in Path(name).parts or name in names: raise ValueError('Unexpected gallery wheel entry: '+name)
                     names.add(name)
                     out.writestr(name,z.read(entry))
-        for required in ('gallery_dl/__main__.py','requests/__init__.py','certifi/cacert.pem','urllib3/__init__.py'):
+        for required in ('gallery_dl/__main__.py','ytmusicapi/__init__.py','requests/__init__.py','certifi/cacert.pem','urllib3/__init__.py'):
             if required not in names: raise ValueError('Missing gallery module: '+required)
     return runtime
 
