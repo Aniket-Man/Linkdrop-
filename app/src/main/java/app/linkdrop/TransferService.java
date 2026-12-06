@@ -13,7 +13,8 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public class TransferService extends Service {
-    private final ExecutorService worker=Executors.newFixedThreadPool(5);
+    private final ExecutorService worker=Executors.newFixedThreadPool(Pipeline.capacity(5));
+    private final Pipeline pipeline=new Pipeline();
     private final ExecutorService metadata=Executors.newFixedThreadPool(3);
     private final Semaphore lyricsSlots=new Semaphore(3,true);
     private final Map<String,Engine.Task> active=new LinkedHashMap<>();
@@ -89,11 +90,11 @@ public class TransferService extends Service {
     }
     private synchronized void schedule(){
         if(stopping)return;
-        while(active.size()<slots()){
+        while(active.size()<Pipeline.capacity(slots())){
             JSONObject j=Transfers.claim(this,active.keySet());if(j==null)break;
-            String id=j.optString("id");Engine.Task operation=new Engine.Task();active.put(id,operation);
+            String id=j.optString("id");Engine.Task operation=new Engine.Task();pipeline.register(id);active.put(id,operation);
             worker.submit(()->{operation.bindRunner();try{runJob(j,operation);}finally{
-                operation.unbindRunner();Thread.interrupted();
+                operation.unbindRunner();pipeline.remove(id);Thread.interrupted();
                 main.post(()->{synchronized(this){active.remove(id);if("canceling".equals(j.optString("state")))Transfers.state(this,id,"canceled","Download canceled.");schedule();}});
             }});
         }
@@ -110,7 +111,30 @@ public class TransferService extends Service {
             getSystemService(NotificationManager.class).notify(NOTIFY,notice(count>1?"Linkdrop · "+count+" downloads":title,stage+(pct<0?"":" · "+pct+"%"),count>1?-1:pct));
         }
     }
-    private synchronized int activeCount(){return Math.max(1,active.size());}
+    private int activeCount(){return Math.max(1,pipeline.count(Pipeline.Stage.DOWNLOAD));}
+    private void enterStage(String id,String title,Engine.Task operation,Pipeline.Stage stage,String waiting)throws Exception{
+        operation.check();
+        if(!pipeline.request(id,stage))throw new IOException("Download not attempted after service rate limit. Retry later. (LD-RATE)");
+        update(id,title,waiting,-1,true);
+        while(!pipeline.tryEnter(id,stage,slots())){
+            operation.check();
+            if(pipeline.blocked(id))throw new IOException("Download not attempted after service rate limit. Retry later. (LD-RATE)");
+            Thread.sleep(150);
+        }
+        operation.check();
+    }
+    // Called with service lock held, so cancellation, queue claims and rate-limit handling cannot race.
+    private void stopPendingAfterRateLimit(String current){
+        Transfers.failQueuedForRateLimit(this);
+        for(String id:pipeline.blockPending()){
+            if(id.equals(current))continue;
+            JSONObject job=Transfers.get(id);Engine.Task task=active.get(id);
+            if(job!=null&&task!=null&&"active".equals(job.optString("state"))){
+                Transfers.state(this,id,"failed","Provider is limiting requests. Download not attempted; retry later. (LD-RATE)");
+                task.cancel();
+            }
+        }
+    }
     private int fragmentWorkers() {
         try {
             android.net.ConnectivityManager cm=getSystemService(android.net.ConnectivityManager.class);
@@ -139,6 +163,7 @@ public class TransferService extends Service {
             boolean social=Social.isOption(o);
             File socialFile=null;
             if(social){
+                enterStage(id,title,operation,Pipeline.Stage.DOWNLOAD,"Waiting for download slot");
                 update(id,title,"Downloading media",-1,true);
                 socialFile=Social.download(this,operation,j.getString("url"),o,folder,(bytes,total)->{
                     stats.sample(o.optString("selector"),bytes,total,0,-1,SystemClock.elapsedRealtime());
@@ -153,7 +178,9 @@ public class TransferService extends Service {
             String source=j.getString("url");
             boolean music="music".equals(o.optString("mode"));
             final JSONObject track=music?new JSONObject(o.getJSONObject("track").toString()):null;
-            if(music){extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
+            if(music){
+                enterStage(id,title,operation,Pipeline.Stage.MATCH,"Waiting for song matching");
+                extras=o.optJSONObject("extras");if(extras==null)extras=new JSONObject();
                 // Start artwork retrieval alongside audio matching, not after it.
                 // Display artwork is independent of the user's embedding preference.
                 final boolean saveArtwork=extras.optBoolean("cover",true)||extras.optBoolean("jpg",false);
@@ -174,7 +201,10 @@ public class TransferService extends Service {
             }
             final boolean video="video".equals(o.optString("mode"));
             final boolean split=video&&o.optString("selector").contains("+");
-            update(id,title,video?"Downloading video":"Downloading audio",-1,true);
+            if(!social){
+                enterStage(id,title,operation,Pipeline.Stage.DOWNLOAD,"Waiting for download slot");
+                update(id,title,video?"Downloading video":"Downloading audio",-1,true);
+            }
             int fragments=Math.max(1,Math.min(3,fragmentWorkers()/activeCount()));
             args.addAll(Arrays.asList("--concurrent-fragments",Integer.toString(fragments),"--abort-on-unavailable-fragments"));
             android.util.Log.d("LinkDropTiming","fragment workers="+fragments);
@@ -226,6 +256,8 @@ public class TransferService extends Service {
             if (!social&&(outputs==null||outputs.length!=1)) throw new IOException("The media file could not be finalized.");
             File file=social?socialFile:outputs[0];
             stats.transferred(file.length(),SystemClock.elapsedRealtime());
+            // Release the network stage before waiting for bounded post-processing capacity.
+            enterStage(id,title,operation,Pipeline.Stage.FINISH,"Waiting for final processing");
             if(music){
                 String quality=o.optString("quality","mp3-320");
                 update(id,title,"Preparing audio quality",-1,true);
@@ -345,7 +377,7 @@ public class TransferService extends Service {
                     Transfers.state(this,id,stopping?"queued":"failed",stopping?"Interrupted; will restart when Linkdrop opens.":reason);
                     // A real server rate limit is not a reason to hammer the rest of a batch.
                     // No timer or automatic retry; the user can explicitly retry later.
-                    if(!stopping&&RequestGate.requiresUserRetry(reason))Transfers.failQueuedForRateLimit(this);
+                    if(!stopping&&RequestGate.requiresUserRetry(reason))stopPendingAfterRateLimit(id);
                 }
             }
         } finally {

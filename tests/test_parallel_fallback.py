@@ -3,7 +3,9 @@ root=Path(__file__).resolve().parents[1]/"app/src/main/java/app/linkdrop"
 engine=(root/"Engine.java").read_text()
 service=(root/"TransferService.java").read_text()
 music=(root/"Music.java").read_text()
-assert "while(active.size()<slots())" in service
+assert "while(active.size()<Pipeline.capacity(slots()))" in service
+assert "Pipeline.Stage.MATCH" in service and "Pipeline.Stage.DOWNLOAD" in service and "Pipeline.Stage.FINISH" in service
+assert service.index("stats.transferred(file.length()") < service.index("Pipeline.Stage.FINISH,") < service.index("MusicFinalize.finish(")
 assert "Math.min(2,slots())" not in service
 assert 'getInt("parallel",5)' in service
 assert "Semaphore(5,true)" in engine

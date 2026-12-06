@@ -64,7 +64,7 @@ final class Transfers {
         String source=track==null?candidate.optString("url"):track.optString("trackUrl",candidate.optString("url"));
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.optJSONObject(i);if(row==null)continue;String state=row.optString("state");
-            if(!"active".equals(state)&&!"queued".equals(state)&&!"done".equals(state))continue;
+            if(!"active".equals(state)&&!"queued".equals(state)&&!"done".equals(state)&&!"canceling".equals(state))continue;
             JSONObject existing=row.optJSONObject("option");if(existing==null)continue;JSONObject existingTrack=existing.optJSONObject("track");
             String other=existingTrack==null?row.optString("url"):existingTrack.optString("trackUrl",row.optString("url"));
             if(!source.isEmpty()&&source.equals(other)&&candidate.optString("title").equals(row.optString("title"))&&option.optString("mode").equals(existing.optString("mode"))&&option.optString("quality").equals(existing.optString("quality"))&&option.optString("selector").equals(existing.optString("selector"))&&option.optString("label").equals(existing.optString("label"))&&option.optString("extras").equals(existing.optString("extras"))&&option.optString("caption").equals(existing.optString("caption"))&&(!"done".equals(state)||readable(ctx,row)&&!row.optString("message").contains("Requested conversion unavailable")))return row;
