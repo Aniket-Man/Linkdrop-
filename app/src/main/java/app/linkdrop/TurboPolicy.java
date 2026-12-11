@@ -15,7 +15,8 @@ final class TurboPolicy {
     }
     static int connectionCap(boolean unmetered,int kbps,boolean saver,boolean lowRam,int thermal){
         if(saver||lowRam||thermal>=2)return 1;
-        if(!unmetered||kbps>0&&kbps<5000)return 2;
+        if(kbps>0&&kbps<5000)return 2;
+        if(!unmetered)return kbps>=50000?4:2;
         if(kbps>=50000)return MAX_CONNECTIONS;
         return 4;
     }

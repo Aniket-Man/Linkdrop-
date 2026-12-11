@@ -115,6 +115,7 @@ final class DirectDownload {
             case "size": return "This file is larger than the transfer engine can represent.";
             case "storage": return "There is not enough free space to download and save this file.";
             case "checksum": return "The file did not match the expected SHA-256.";
+            case "native_tls": return "Direct aria2 TLS transfer failed. Retry with the verified gateway if appropriate.";
             case "tls": return "The file server’s TLS certificate could not be verified.";
             case "network": return "The file download was interrupted. Retry to continue when supported. (LD-NETWORK)";
             default: return "The file server did not return a downloadable file.";

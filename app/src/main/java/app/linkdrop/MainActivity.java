@@ -272,6 +272,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume(){super.onResume();if(ready){js("if(window.statusOnResume)statusOnResume()");restoreUpdate(UpdateManager.prefs(this).getBoolean("autoUpdate",true));checkUpdates(false);}}
     private void checkUpdates(boolean manual){
+        if(UpdateManager.isPreview(this)){if(manual)js("updateFailed(\'Preview builds are updated manually from GitHub Actions.\')");return;}
         if(updateDownloading)return;
         if(updateChecking){if(manual)js("updateChecking()");return;}
         if(!manual){
@@ -436,6 +437,12 @@ public class MainActivity extends Activity {
                 finally{runOnUiThread(()->{updateDownloading=false;updateCancel=null;});}});
         });}
         @JavascriptInterface public void installUpdate(){runOnUiThread(()->{try{UpdateManager.install(MainActivity.this);}catch(Exception ex){message(ex.getMessage());}});}
+        @JavascriptInterface public String getVideoTransport(){return getSharedPreferences("settings",0).getString("videoTransport","gateway");}
+        @JavascriptInterface public boolean supportsCronet(){return Engine.supportsCronet();}
+        @JavascriptInterface public boolean supportsTlsAria(){return Engine.hasTlsAria(getApplicationContext());}
+        @JavascriptInterface public void setVideoTransport(String value){if(Arrays.asList("gateway","tls","cronet").contains(value))getSharedPreferences("settings",0).edit().putString("videoTransport",value).apply();}
+        @JavascriptInterface public boolean getFastMetered(){return getSharedPreferences("settings",0).getBoolean("fastMetered",false);}
+        @JavascriptInterface public void setFastMetered(boolean value){getSharedPreferences("settings",0).edit().putBoolean("fastMetered",value).apply();}
         @JavascriptInterface public int getParallel(){return getSharedPreferences("settings",0).getInt("parallel",5);}
         @JavascriptInterface public void setParallel(int n){if(n==1||n==2||n==3||n==5){getSharedPreferences("settings",0).edit().putInt("parallel",n).apply();runOnUiThread(()->{if(Transfers.hasQueued())startTransfers(null);});}}
         @JavascriptInterface public String jobs(){try{return Transfers.snapshot();}catch(Exception e){return "{\"jobs\":[]}";}}

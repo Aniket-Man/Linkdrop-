@@ -262,17 +262,34 @@ final class Engine {
         return new File(ctx.getApplicationInfo().nativeLibraryDir,"libaria2c.so").canExecute();
     }
 
+    static boolean supportsCronet(){
+        if(android.os.Build.VERSION.SDK_INT<31)return false;
+        try{
+            if(android.os.Build.VERSION.SDK_INT<34&&android.os.ext.SdkExtensions.getExtensionVersion(31)<7)return false;
+            Class.forName("android.net.http.HttpEngine");return true;
+        }catch(ClassNotFoundException|LinkageError|RuntimeException e){return false;}
+    }
+    static boolean hasPreferredVideoTransport(Context ctx){
+        return hasAria(ctx)||("cronet".equals(ctx.getSharedPreferences("settings",0).getString("videoTransport","gateway"))&&supportsCronet());
+    }
+
+    static boolean hasTlsAria(Context ctx){
+        if(!hasAria(ctx))return false;
+        try(InputStream input=ctx.getAssets().open("licenses/aria2/TLS-CANDIDATE")){return "openssl-3.5.10\nno-redirects\n".equals(text(input));}catch(IOException ex){return false;}
+    }
     static JSONObject ariaMediaFormat(String raw,String selector,String ext){return MediaFormatPolicy.ariaMediaFormat(raw,selector,ext);}
+    static JSONObject preferredVideoFormat(String raw,String selector,String ext){JSONObject result=MediaFormatPolicy.ariaMediaFormat(raw,selector,ext,true);if(result!=null)try{result.put("video_transport",true);}catch(Exception ignored){}return result;}
     static JSONObject[] splitMediaFormats(String raw,String selector,String ext){return MediaFormatPolicy.splitMediaFormats(raw,selector,ext);}
-    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,DirectProgress progress)throws Exception{
+    static File exactStream(Context ctx,Task task,File folder,String raw,JSONObject format,int connections,boolean preferAria,int ceiling,DirectProgress progress)throws Exception{
         task.check();
         if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create stream folder.");
         String ext=format.getString("ext"),selector=format.getString("selector");long total=format.getLong("media_size");
         File file=new File(folder,"media."+ext);
-        if(connections>1&&TurboPolicy.fileCap(total,true)>1&&downloadAcceleratedMedia(ctx,task,folder,format,connections,progress)){
+        final String[] nativeLabel={"yt-dlp"};
+        if(preferAria&&downloadAcceleratedMedia(ctx,task,folder,format,connections,ceiling,(bytes,expected,engine)->{if(engine.startsWith("yt-dlp"))nativeLabel[0]=engine;progress.update(bytes,expected,engine);})){
             Files.move(new File(folder,"data.part").toPath(),file.toPath());
         }else{
-            progress.update(0,total,"yt-dlp");
+            progress.update(0,total,nativeLabel[0]);
             File info=new File(folder,"lookup.json");
             try{
                 Files.write(info.toPath(),raw.getBytes(StandardCharsets.UTF_8));
@@ -280,11 +297,11 @@ final class Engine {
                     "--progress-template","download:LDSTREAM|%(progress.downloaded_bytes)s",
                     "--concurrent-fragments",Integer.toString(connections),"--abort-on-unavailable-fragments",
                     "-f",selector,"-o",new File(folder,"media.%(ext)s").getPath(),"--load-info-json",info.getPath()));
-                run(ctx,task,args,line->{if(line.startsWith("LDSTREAM|")){long bytes=DownloadStats.number(line.substring(9));if(bytes>=0)progress.update(bytes,total,"yt-dlp");}});
+                run(ctx,task,args,line->{if(line.startsWith("LDSTREAM|")){long bytes=DownloadStats.number(line.substring(9));if(bytes>=0)progress.update(bytes,total,nativeLabel[0]);}});
             }finally{info.delete();}
         }
         task.check();
-        if(!file.isFile()||file.length()!=total)throw new IOException("Selected stream length did not match its declared size.");
+        if(!file.isFile()||file.length()<=0||(total>0&&file.length()!=total))throw new IOException("Selected stream length did not match its declared size.");
         return file;
     }
     static File mergeExactStreams(Context ctx,Task task,File video,File audio,File output)throws Exception{
@@ -297,8 +314,48 @@ final class Engine {
     }
 
     static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,DirectProgress progress)throws Exception {
-        if(connections<2||!hasAria(ctx))return false;
-        return !runDirect(ctx,task,folder,connections,progress,format).optBoolean("unsupported");
+        return downloadAcceleratedMedia(ctx,task,folder,format,connections,connections,progress);
+    }
+    static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,int ceiling,DirectProgress progress)throws Exception {
+        if(connections<1)return false;
+        JSONObject request=new JSONObject(format.toString());request.put("media",true);
+        request.put("ceiling",Math.max(connections,Math.min(TurboPolicy.MAX_CONNECTIONS,ceiling)));
+        String transport=ctx.getSharedPreferences("settings",0).getString("videoTransport","gateway");
+        if(format.optBoolean("video_transport")&&"cronet".equals(transport)&&supportsCronet()){
+            if(CronetVideo.download(ctx,task,folder,format,progress))return true;
+            android.util.Log.i("LinkDropTiming","Cronet not eligible; using verified gateway");
+        }
+        if(!hasAria(ctx))return false;
+        if(format.optBoolean("video_transport")&&"tls".equals(transport)&&hasTlsAria(ctx))request.put("direct_tls",true);
+        String history=turboHistoryKey(ctx,format.optLong("media_size"));
+        android.content.SharedPreferences prefs=ctx.getSharedPreferences("turbo-history-v1",0);
+        long now=System.currentTimeMillis();
+        long age=now-prefs.getLong(history+".time",0);
+        int hint=age>=0&&age<7L*24*60*60*1000?prefs.getInt(history,0):0;
+        request.put("initial_connections",Math.max(0,Math.min(connections,hint)));
+        JSONObject result=runDirect(ctx,task,folder,connections,progress,request);
+        if(result.optBoolean("unsupported")){
+            String reason=result.optString("reason","range validation or native engine unavailable");
+            android.util.Log.i("LinkDropTiming","aria2 fallback: "+reason);
+            progress.update(0,format.optLong("media_size"),"yt-dlp ("+reason+")");
+            return false;
+        }
+        int learned=result.optInt("preferred_connections",0);
+        if(connections>1&&learned>=1&&learned<=connections)
+            prefs.edit().putInt(history,learned).putLong(history+".time",System.currentTimeMillis()).apply();
+        return true;
+    }
+
+    private static String turboHistoryKey(Context ctx,long bytes){
+        String network="unknown";int bandwidth=0;
+        try{
+            android.net.ConnectivityManager cm=ctx.getSystemService(android.net.ConnectivityManager.class);
+            android.net.Network n=cm==null?null:cm.getActiveNetwork();
+            android.net.NetworkCapabilities c=n==null?null:cm.getNetworkCapabilities(n);
+            if(c!=null){network=c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)?"wifi":c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)?"cellular":"other";
+                network+=c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)?"-unmetered":"-metered";bandwidth=c.getLinkDownstreamBandwidthKbps();}
+        }catch(RuntimeException ignored){}
+        return network+"-"+(bandwidth>=50000?"fast":bandwidth>=10000?"medium":"slow")+"-"+(bytes<=0?"unknown":bytes<50*TurboPolicy.MIB?"small":bytes<TurboPolicy.GIB?"medium":"large");
     }
 
     private static JSONObject runDirect(Context ctx,Task task,File folder,int connections,DirectProgress progress,JSONObject request)throws Exception{
@@ -312,6 +369,7 @@ final class Engine {
         request.put("folder",folder.getPath());
         request.put("connections",connections);
         request.put("aria",aria.canExecute()?aria.getPath():"");
+        request.put("yt_dlp",new File(home,"yt-dlp.pyz").getPath());
         ProcessBuilder builder=new ProcessBuilder(python,"-u","-c",script).redirectError(new File("/dev/null"));
         configure(ctx,home,builder);
         Process process=builder.start();

@@ -16,7 +16,9 @@ public final class MediaFormatPolicyTest {
         check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"251+315","webm")==null,"wrong order");
         check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"bestvideo+bestaudio","webm")==null,"nonexact selector");
         check(MediaFormatPolicy.ariaMediaFormat(raw(v,a),"251","webm")!=null,"no 32 MiB threshold");
-        a.put("filesize",0);check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"315+251","webm")==null,"unknown size");a.put("filesize",5*TurboPolicy.MIB);
+        a.put("protocol","m3u8_native");check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"315+251","webm")!=null,"native audio independent of aria eligibility");a.put("protocol","https");
+        a.put("filesize",0);check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"315+251","webm")!=null,"unknown audio size retained");a.put("filesize",5*TurboPolicy.MIB);
+        v.put("filesize",0);check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"315+251","webm")!=null,"probe unknown split video size");check(MediaFormatPolicy.ariaMediaFormat(raw(v,a),"315","webm",true)!=null,"probe unknown size for single video");v.put("filesize",5*TurboPolicy.GIB);
         v.put("has_drm",true);check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"315+251","webm")==null,"DRM");v.remove("has_drm");
         v.put("http_headers",new JSONObject().put("Cookie","secret"));check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"315+251","webm")==null,"unapproved header");v.remove("http_headers");
         v.put("protocol","m3u8_native");check(MediaFormatPolicy.splitMediaFormats(raw(v,a),"315+251","webm")==null,"fragmented");v.put("protocol","https");
