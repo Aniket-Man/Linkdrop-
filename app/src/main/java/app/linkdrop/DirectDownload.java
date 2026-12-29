@@ -81,6 +81,10 @@ final class DirectDownload {
                 byte[] buffer=new byte[131072];
                 for(int count;(count=input.read(buffer))!=-1;){task.check();output.write(buffer,0,count);}
             }
+            try(android.os.ParcelFileDescriptor fd=ctx.getContentResolver().openFileDescriptor(pending,"r")){
+                if(fd==null||fd.getStatSize()>=0&&fd.getStatSize()!=file.length())
+                    throw new IOException("Saved file size mismatch. Check storage and retry.");
+            }
             synchronized(Transfers.class){
                 task.check();
                 if(!"active".equals(job.optString("state")))throw new InterruptedException();

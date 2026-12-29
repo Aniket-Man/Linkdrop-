@@ -118,6 +118,13 @@ class DirectDownloadTest(unittest.TestCase):
         with self.assertRaisesRegex(download.Failure, "checksum"):
             self.transfer(checksum="0" * 64)
 
+    def test_cached_file_corruption(self):
+        checksum = hashlib.sha256(DATA).hexdigest()
+        self.transfer(checksum=checksum)
+        (self.folder / "data.part").write_bytes(b"x" * len(DATA))
+        with self.assertRaisesRegex(download.Failure, "checksum"):
+            self.transfer(checksum=checksum)
+
     def test_resume_after_disconnect(self):
         with self.assertRaisesRegex(download.Failure, "network"):
             self.transfer("/interrupted")

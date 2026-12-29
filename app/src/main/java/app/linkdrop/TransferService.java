@@ -47,13 +47,29 @@ public class TransferService extends Service {
         int flags=PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT;
         return service?PendingIntent.getService(this,n,i,flags):PendingIntent.getActivity(this,n,i,flags);
     }
-    private Notification notice(String title,String text,int pct) {
+    private Notification notice(String title,String text,int pct) {return notice(title,text,pct,null);}
+    private Notification notice(String title,String text,int pct,String id) {
         Intent open=new Intent(this,MainActivity.class).setAction("app.linkdrop.DOWNLOADS").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
         Notification.Builder b=new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.notify).setContentTitle(title)
             .setContentText(text).setOnlyAlertOnce(true).setOngoing(true).setContentIntent(pending(open,1,false))
             .setProgress(100,Math.max(0,pct),pct<0).setColor(0xff31584c);
         // Individual cancellation is handled in the persistent download list.
+        if(id!=null)b.addAction(control(this,id,"pause"));
         return b.build();
+    }
+    static Notification.Action control(Context ctx,String id,String action){
+        Intent i=new Intent(ctx,TransferService.class).setAction(action).setIdentifier(id).putExtra("id",id);
+        PendingIntent pi=PendingIntent.getForegroundService(ctx,0,i,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Action.Builder((android.graphics.drawable.Icon)null,"pause".equals(action)?"Pause":"Resume",pi).build();
+    }
+    static void paused(Context ctx,String id){
+        try{
+            NotificationManager nm=ctx.getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel(CHANNEL,"Downloads",NotificationManager.IMPORTANCE_LOW));
+            nm.notify(id,53,new Notification.Builder(ctx,CHANNEL).setSmallIcon(R.drawable.notify)
+                .setContentTitle("Download paused").setContentText(Transfers.get(id).optString("title"))
+                .addAction(control(ctx,id,"resume")).build());
+        }catch(RuntimeException ignored){}
     }
     private void completion(String id,String title,String fileType){
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)return;
@@ -68,9 +84,14 @@ public class TransferService extends Service {
         DownloadReadyJob.foreground(true);
         startForeground(NOTIFY,notice("Linkdrop","Preparing downloads",-1),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         if(intent!=null&&"cancel".equals(intent.getAction()))cancel(intent.getStringExtra("id"));
+        if(intent!=null&&"resume".equals(intent.getAction())){
+            String id=intent.getStringExtra("id");
+            Transfers.resumeDirect(this,id);
+            getSystemService(NotificationManager.class).cancel(id,53);
+        }
         if(intent!=null&&"pause".equals(intent.getAction()))pauseDirect(intent.getStringExtra("id"));
         schedule();
-        return START_NOT_STICKY;
+        return START_STICKY;
     }
     private synchronized void cancel(String id) {
         JSONObject j=id==null?null:Transfers.get(id);if(j==null)return;
@@ -143,7 +164,7 @@ public class TransferService extends Service {
         if(force||now-lastNotification>900){
             lastNotification=now;
             int count=active.size();
-            getSystemService(NotificationManager.class).notify(NOTIFY,notice(count>1?"Linkdrop · "+count+" downloads":title,stage+(pct<0?"":" · "+pct+"%"),count>1?-1:pct));
+            getSystemService(NotificationManager.class).notify(NOTIFY,notice(count>1?"Linkdrop · "+count+" downloads":title,stage+(pct<0?"":" · "+pct+"%")+(speed.isEmpty()?"":" · "+speed)+(eta.isEmpty()?"":" · "+eta),count>1?-1:pct,count==1&&DirectDownload.isJob(job)&&stage.startsWith("Downloading")?id:null));
         }
     }
     private int activeCount(){return Math.max(1,pipeline.count(Pipeline.Stage.DOWNLOAD));}
@@ -179,7 +200,7 @@ public class TransferService extends Service {
             int kbps=caps==null?0:caps.getLinkDownstreamBandwidthKbps();
             PowerManager pm=getSystemService(PowerManager.class);
             ActivityManager am=getSystemService(ActivityManager.class);
-            boolean saver=pm!=null&&pm.isPowerSaveMode(), lowRam=am!=null&&am.isLowRamDevice();
+            boolean saver=getSharedPreferences("settings",0).getInt("parallel",5)==1||(pm!=null&&pm.isPowerSaveMode()), lowRam=am!=null&&am.isLowRamDevice();
             int thermal=pm==null?0:pm.getCurrentThermalStatus();
             return fragments?FragmentPolicy.workers(unmetered,kbps,saver,lowRam,thermal)
                 :TurboPolicy.connectionCap(unmetered,kbps,saver,lowRam,thermal);
@@ -241,6 +262,7 @@ public class TransferService extends Service {
                 if("pausing".equals(state)){
                     preserve=true;
                     Transfers.state(this,id,"paused","Download paused. It will resume if the server supports it.");
+                    paused(this,id);
                 }else if("active".equals(state)){
                     String reason=ex instanceof IOException&&ex.getMessage()!=null?ex.getMessage():"File download interrupted.";
                     boolean waitWifi=DirectDownload.wifiOnly(job)&&DownloadReadyJob.wifi(this)==null;
@@ -371,9 +393,10 @@ public class TransferService extends Service {
                     catch(IOException ex){
                         operation.check();
                         // Network-only retries. Never retry auth, verification, 403 or service limits automatically.
-                        if(attempt>=1||ex.getMessage()==null||!ex.getMessage().contains("LD-NETWORK"))throw ex;
+                        if(attempt>=3||ex.getMessage()==null||!ex.getMessage().contains("LD-NETWORK"))throw ex;
                         update(id,title,"Connection interrupted; retrying",-1,true);
-                        long wait=2000L<<attempt;
+                        Engine.forgetInfo(source);
+                        long wait=3000L<<(2*attempt);
                         for(long delay=0;delay<wait;delay+=250){operation.check();Thread.sleep(250);}
                     }
                 }
@@ -434,6 +457,9 @@ public class TransferService extends Service {
                 }
                 if(extras.optBoolean("jpg",false)&&savedCover==null)warning+="Separate artwork unavailable. ";
             }
+            if(file.length()==0)throw new IOException("Empty media file. Refresh formats and retry.");
+            if(split)Engine.verifyMerge(this,operation,file);
+            if(file.getUsableSpace()<file.length())throw new IOException("Free up storage before saving this media.");
             String ext=file.getName().substring(file.getName().lastIndexOf('.')+1);
             String mime=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
             boolean image=social&&(o.optString("mode").equals("socialPhoto")||o.optString("mode").equals("socialGif"));

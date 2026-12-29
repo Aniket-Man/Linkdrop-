@@ -29,7 +29,40 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class DownloadReadyJob extends JobService {
-    private static final int WIFI=70, ANY=71;
+    private static final int WIFI=70, ANY=71, USER_WIFI=73;
+    public static final class Recovery extends android.content.BroadcastReceiver {
+        @Override public void onReceive(Context context,Intent intent){
+            PendingResult result=goAsync();
+            new Thread(()->{
+                try{Transfers.init(context);schedule(context);}
+                finally{result.finish();}
+            },"LinkDrop recovery").start();
+        }
+    }
+    static synchronized boolean immediateWifi(Context ctx){
+        if(Build.VERSION.SDK_INT<34||foreground||!running.isEmpty())return false;
+        try{
+            JobScheduler scheduler=ctx.getSystemService(JobScheduler.class);
+            if(scheduler==null||wifi(ctx)==null||scheduler.getPendingJob(USER_WIFI)!=null)return false;
+            JobInfo job=new JobInfo.Builder(USER_WIFI,new ComponentName(ctx,DownloadReadyJob.class))
+                .setRequiredNetwork(new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build())
+                .setUserInitiated(true).build();
+            return scheduler.schedule(job)==JobScheduler.RESULT_SUCCESS;
+        }catch(RuntimeException unavailable){return false;}
+    }
+
+    private void showProgress(Run run,String id,String title,String text,int pct){
+        if(Build.VERSION.SDK_INT<34||run.parameters.getJobId()!=USER_WIFI||run.stopped)return;
+        NotificationManager manager=getSystemService(NotificationManager.class);
+        manager.createNotificationChannel(new NotificationChannel("file-progress","File transfers",NotificationManager.IMPORTANCE_LOW));
+        Notification.Builder b=new Notification.Builder(this,"file-progress").setSmallIcon(R.drawable.notify)
+            .setContentTitle(title).setContentText(text).setOngoing(true).setOnlyAlertOnce(true)
+            .setContentIntent(PendingIntent.getActivity(this,73,new Intent(this,MainActivity.class).setAction("app.linkdrop.DOWNLOADS"),PendingIntent.FLAG_IMMUTABLE))
+            .setProgress(100,Math.max(0,pct),pct<0);
+        if(id!=null)b.addAction(TransferService.control(this,id,"pause"));
+        setNotification(run.parameters,USER_WIFI,b.build(),JOB_END_NOTIFICATION_POLICY_REMOVE);
+    }
     private static final String CHANNEL="scheduled-files";
 
     private static final Map<Integer,Run> running=new HashMap<>();
@@ -40,6 +73,7 @@ public final class DownloadReadyJob extends JobService {
         final JobParameters parameters;
         volatile boolean stopped;
         Engine.Task task;
+        long lastNotice;
         Run(JobParameters parameters){this.parameters=parameters;}
     }
 
@@ -91,12 +125,13 @@ public final class DownloadReadyJob extends JobService {
             if(foreground||running.containsKey(parameters.getJobId()))return false;
             running.put(parameters.getJobId(),run);
         }
+        showProgress(run,null,"LinkDrop","Preparing Wi-Fi transfer",-1);
         new Thread(()->work(run),"LinkDrop scheduled download").start();
         return true;
     }
 
     private void work(Run run){
-        boolean requiresWifi=run.parameters.getJobId()==WIFI;
+        boolean requiresWifi=run.parameters.getJobId()!=ANY;
         boolean retry=false,rate=false;
         try{
             while(!run.stopped){
@@ -138,15 +173,31 @@ public final class DownloadReadyJob extends JobService {
         try{
             if(!folder.mkdirs()&&!folder.isDirectory())throw new IOException("Could not create the download folder.");
             JSONObject options=job.getJSONObject("option");
+            showProgress(run,id,job.optString("title"),"Downloading over Wi-Fi",-1);
+            int budget=1;
+            if(run.parameters.getJobId()==USER_WIFI && options.optInt("limitKib")==0 &&
+                    getSharedPreferences("settings",0).getInt("parallel",5)>1){
+                android.os.PowerManager power=getSystemService(android.os.PowerManager.class);
+                NetworkCapabilities caps=getSystemService(ConnectivityManager.class).getNetworkCapabilities(run.parameters.getNetwork());
+                if(caps!=null&&power!=null)budget=TurboPolicy.connectionCap(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED),
+                    caps.getLinkDownstreamBandwidthKbps(),power.isPowerSaveMode(),getSystemService(android.app.ActivityManager.class).isLowRamDevice(),power.getCurrentThermalStatus());
+            }
             JSONObject result=Engine.downloadDirect(this,task,job.getString("url"),folder,options.optString("sha256"),
-                options.optInt("limitKib")*1024,1,network,(bytes,total,engine)->{
+                options.optInt("limitKib")*1024,budget,network,(bytes,total,engine)->{
                     stats.restore(bytes);stats.sample("scheduled",bytes,total,0,-1,SystemClock.elapsedRealtime());
+                    long now=SystemClock.elapsedRealtime();
+                    if(now-run.lastNotice>=1000){
+                        run.lastNotice=now;
+                        showProgress(run,id,job.optString("title"),stats.downloaded()+" · "+stats.speed()+" · "+stats.eta(),
+                            total>0?(int)Math.min(100,bytes*100.0/total):-1);
+                    }
                     Transfers.progress(id,total>0?(int)Math.min(100,bytes*100.0/total):-1,
                         "Downloading file · "+engine,stats.speed(),stats.downloaded(),stats.eta());
                 });
             File file=new File(folder,"data.part");
             stats.transferred(file.length(),SystemClock.elapsedRealtime());
             Transfers.progress(id,-1,"Saving to Downloads",stats.speed(),stats.downloaded(),"Processing");
+            showProgress(run,null,job.optString("title"),"Saving to Downloads",-1);
             String filename=DirectDownload.save(this,job,task,file,result,stats);
             try{complete(id,filename);}catch(RuntimeException ignored){}
             return false;
@@ -155,7 +206,7 @@ public final class DownloadReadyJob extends JobService {
             synchronized(Transfers.class){
                 String state=job.optString("state");
                 if("pausing".equals(state)){
-                    preserve=true;Transfers.state(this,id,"paused","Download paused.");
+                    preserve=true;Transfers.state(this,id,"paused","Download paused.");TransferService.paused(this,id);
                 }else if("canceling".equals(state)){
                     Transfers.state(this,id,"canceled","Download canceled.");
                 }else if("active".equals(state)){

@@ -8,6 +8,6 @@ for name,src in [("Engine",engine),("LookupWorker",worker),("TransferService",se
         assert obsolete not in src, (name,obsolete)
 assert "RequestGate.requiresUserRetry(reason)" in service
 assert "Transfers.failQueuedForRateLimit(this)" in service
-assert "attempt>=1" in service and "LD-NETWORK" in service
+assert "attempt>=3" in service and "LD-NETWORK" in service
 assert "Semaphore(2,true)" in engine
 print("No fixed queue cooldown; bounded network retry and concurrency retained")

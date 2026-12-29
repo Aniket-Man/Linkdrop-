@@ -183,23 +183,23 @@ final class Transfers {
     }
     static synchronized JSONObject claimScheduled(Context ctx,boolean wifi){
         long now=System.currentTimeMillis();
+        JSONObject next=null;
         for(int i=0;i<rows.length();i++){
             JSONObject job=rows.optJSONObject(i);
             if(!DirectDownload.isJob(job)||!"queued".equals(job.optString("state"))||
-                    DirectDownload.wifiOnly(job)!=wifi||readyAt(job)>now||
-                    !wifi&&readyAt(job)==0)continue;
-            put(job,"state","active");job.remove("message");save(ctx);
-            return job;
+                    DirectDownload.wifiOnly(job)!=wifi||readyAt(job)>now)continue;
+            if(next==null)next=job;
+            if(job.optBoolean("priority")){next=job;break;}
         }
-        return null;
+        if(next!=null){put(next,"state","active");next.remove("message");save(ctx);}
+        return next;
     }
     static synchronized long directWakeTime(boolean wifi){
         long earliest=Long.MAX_VALUE;
         if(rows==null)return earliest;
         for(int index=0;index<rows.length();index++){
             JSONObject job=rows.optJSONObject(index);
-            if(DirectDownload.isJob(job)&&"queued".equals(job.optString("state"))&&DirectDownload.wifiOnly(job)==wifi
-                    &&(wifi||readyAt(job)>0))
+            if(DirectDownload.isJob(job)&&"queued".equals(job.optString("state"))&&DirectDownload.wifiOnly(job)==wifi)
                 earliest=Math.min(earliest,readyAt(job));
         }
         return earliest;
@@ -227,6 +227,7 @@ final class Transfers {
     static synchronized boolean resumeDirect(Context ctx,String id){
         JSONObject job=get(id);
         if(!DirectDownload.isJob(job)||!"paused".equals(job.optString("state")))return false;
+        ctx.getSystemService(android.app.NotificationManager.class).cancel(id,53);
         state(ctx,id,"queued","");
         return true;
     }

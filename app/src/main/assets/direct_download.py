@@ -193,6 +193,8 @@ def transfer(raw, folder, ssl_context, report, expected="", limit=0, executable=
             size = data_path.stat().st_size
             if completed["source"] == digest(raw) and completed["sha256"] == expected and completed["size"] == size:
                 report({"bytes": size, "total": size})
+                if expected:
+                    verify_checksum(data_path, expected)
                 return completed["result"]
     except (OSError, ValueError, KeyError, TypeError):
         pass

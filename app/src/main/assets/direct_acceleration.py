@@ -268,7 +268,8 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
         thread = threading.Thread(target=gateway.serve_forever, daemon=True)
         thread.start()
         previous = 0
-        last = time.monotonic()
+        last = last_progress = time.monotonic()
+        high_water = 0
         report({"bytes": 0, "total": total, "engine": "aria2"})
         while process.poll() is None:
             time.sleep(.25)
@@ -276,6 +277,10 @@ def accelerate(raw, folder, ssl_context, report, executable, maximum, expected_s
             if failure:
                 raise failure
             now = time.monotonic()
+            if count > high_water:
+                high_water, last_progress = count, now
+            elif now - last_progress >= 60:
+                raise Failure("network")
             if now - last >= 1.5:
                 gateway.admission.observe((count - previous) / (now - last))
                 previous, last = count, now

@@ -381,7 +381,8 @@ public class MainActivity extends Activity {
                 JSONObject option=Video.obj("mode","direct","label","Original file","sha256",hash,"limitKib",limit,"wifi",wifi,"notBefore",Math.max(0,when));
                 JSONObject entry=Video.obj("url",uri.toASCIIString(),"title",DirectDownload.name(uri),"channel",uri.getHost());
                 JSONObject job=Transfers.add(MainActivity.this,entry,option);
-                if("queued".equals(job.optString("state")))startTransfers(null);
+                if("queued".equals(job.optString("state")) &&
+                    !(wifi && when<=System.currentTimeMillis() && DownloadReadyJob.immediateWifi(MainActivity.this)))startTransfers(null);
                 js("directQueued("+JSONObject.quote(job.optString("id"))+")");
             }catch(Exception ex){js("directQueueError('Could not queue this file. Try again.')");}
         });}

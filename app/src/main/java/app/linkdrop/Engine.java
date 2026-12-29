@@ -296,6 +296,22 @@ final class Engine {
             "bytes_per_second",limit,"network",Long.toUnsignedString(network)));
     }
 
+    static void verifyMerge(Context ctx,Task task,File file)throws Exception {
+        File home=setup(ctx);
+        ProcessBuilder builder=new ProcessBuilder(new File(home,"bin/ffprobe").getPath(),
+            "-v","error","-show_entries","stream=codec_type","-of","csv=p=0",file.getAbsolutePath())
+            .redirectError(new File("/dev/null"));
+        configure(ctx,home,builder);
+        Process p=builder.start();
+        try{
+            task.attach(p);
+            if(!p.waitFor(30,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("Media verification timed out. Retry the download.");
+            String tracks=text(p.getInputStream());
+            if(p.exitValue()!=0||!tracks.contains("video")||!tracks.contains("audio"))
+                throw new IOException("Incomplete merge. Select a different video and audio format.");
+        }finally{task.detach(p);p.destroyForcibly();}
+    }
+
     static boolean downloadAcceleratedMedia(Context ctx,Task task,File folder,JSONObject format,int connections,DirectProgress progress)throws Exception {
         if(connections<2||!hasAria(ctx))return false;
         return !runDirect(ctx,task,folder,connections,progress,format).optBoolean("unsupported");
