@@ -32,6 +32,8 @@ final class Transfers {
                 boolean direct=DirectDownload.isJob(j);
                 String recovered=completed?"done":"canceling".equals(state)?"canceled":"pausing".equals(state)?"paused":"queued";
                 put(j,"state",recovered);
+                if(direct && "active".equals(state) && "queued".equals(recovered) && readyAt(j)==0)
+                    put(j,"retryAt",System.currentTimeMillis());
                 put(j,"message",completed?"":"canceled".equals(recovered)?"Download canceled.":"paused".equals(recovered)
                     ?"Download paused.":"Queued after interruption; download will "+(direct?"continue if supported.":"restart."));
                 if (!completed) j.remove("uri");
@@ -158,13 +160,17 @@ final class Transfers {
         }
         if(changed)save(ctx);
     }
+    private static long readyAt(JSONObject job){
+        return Math.max(DirectDownload.scheduled(job),job.optLong("retryAt"));
+    }
+
     static synchronized JSONObject claim(Context ctx,Set<String> excluded,boolean wifi) {
         JSONObject next=null;
         long now=System.currentTimeMillis();
         for(int i=0;i<rows.length();i++){
             JSONObject job=rows.optJSONObject(i);
             if(job==null||!"queued".equals(job.optString("state"))||excluded.contains(job.optString("id")))continue;
-            if(DirectDownload.scheduled(job)>now||DirectDownload.wifiOnly(job)&&!wifi)continue;
+            if(readyAt(job)>now||DirectDownload.wifiOnly(job)&&!wifi)continue;
             if(next==null)next=job;
             if(job.optBoolean("priority")){next=job;break;}
         }
@@ -180,8 +186,8 @@ final class Transfers {
         for(int i=0;i<rows.length();i++){
             JSONObject job=rows.optJSONObject(i);
             if(!DirectDownload.isJob(job)||!"queued".equals(job.optString("state"))||
-                    DirectDownload.wifiOnly(job)!=wifi||DirectDownload.scheduled(job)>now||
-                    !wifi&&DirectDownload.scheduled(job)==0)continue;
+                    DirectDownload.wifiOnly(job)!=wifi||readyAt(job)>now||
+                    !wifi&&readyAt(job)==0)continue;
             put(job,"state","active");job.remove("message");save(ctx);
             return job;
         }
@@ -193,8 +199,8 @@ final class Transfers {
         for(int index=0;index<rows.length();index++){
             JSONObject job=rows.optJSONObject(index);
             if(DirectDownload.isJob(job)&&"queued".equals(job.optString("state"))&&DirectDownload.wifiOnly(job)==wifi
-                    &&(wifi||DirectDownload.scheduled(job)>0))
-                earliest=Math.min(earliest,DirectDownload.scheduled(job));
+                    &&(wifi||readyAt(job)>0))
+                earliest=Math.min(earliest,readyAt(job));
         }
         return earliest;
     }
@@ -215,6 +221,7 @@ final class Transfers {
     static synchronized boolean retry(Context ctx,String id) {
         JSONObject j=get(id);
         if (j==null||j.optString("url").equals("local:whatsapp")||!(j.optString("state").equals("failed")||j.optString("state").equals("canceled"))) return false;
+        j.remove("retryAt");j.remove("networkRetries");
         put(j,"state","queued"); j.remove("message");j.remove("assets");j.remove("summary");j.remove("matchSuggestions"); save(ctx); return true;
     }
     static synchronized boolean resumeDirect(Context ctx,String id){
@@ -229,6 +236,23 @@ final class Transfers {
     }
     static synchronized void state(Context ctx,String id,String state,String message) {
         JSONObject j=get(id); if (j==null) return;
+        // Both direct workers preserve partial data on network errors. Persist the
+        // deadline with the queue so neither worker can immediately reclaim it.
+        if("active".equals(j.optString("state")) && DirectDownload.isJob(j)){
+            if("failed".equals(state) && message!=null && message.contains("(LD-NETWORK)")
+                    && !message.contains("(LD-RATE)")){
+                int retries=j.optInt("networkRetries");
+                if(retries>=0 && retries<3){
+                    long delay=15000L << (2*retries);
+                    put(j,"networkRetries",retries+1);
+                    put(j,"retryAt",System.currentTimeMillis()+delay);
+                    state="queued";
+                    message="Connection interrupted. Retry "+(retries+1)+"/3 in "+(delay/1000)+" seconds or when connected.";
+                }
+            }
+            // An immediate file has no scheduled wake-up after service shutdown.
+            if("queued".equals(state) && readyAt(j)==0)put(j,"retryAt",System.currentTimeMillis());
+        }
         put(j,"state",state); put(j,"message",message); if(!"active".equals(state))progress.remove(id); save(ctx);
     }
     static synchronized void repaired(Context ctx,String id,Uri uri,JSONObject report){
