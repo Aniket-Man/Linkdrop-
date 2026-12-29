@@ -74,7 +74,9 @@ final class UpdateManager {
     private static boolean newerTag(String tag,String installed){
         try{String[] a=tag.substring(1).split("[-.]"),b=installed.split("[-.]");for(int i=0;i<3;i++){int x=Integer.parseInt(a[i]),y=Integer.parseInt(b[i]);if(x!=y)return x>y;}}catch(Exception ignored){}return false;
     }
+    static boolean isPreview(Context ctx){return "app.linkdrop.preview".equals(ctx.getPackageName());}
     static JSONObject check(Context ctx)throws Exception{
+        if(isPreview(ctx))return null;
         long code=installedCode(ctx);boolean beta=prefs(ctx).getString("channel","stable").equals("beta");
         if(!Arrays.asList(Build.SUPPORTED_ABIS).contains("arm64-v8a"))throw new IOException("No ARM64 update for this device");
         Set<String> installed=certs(ctx.getPackageManager().getPackageInfo(ctx.getPackageName(),PackageManager.GET_SIGNING_CERTIFICATES));
@@ -111,7 +113,7 @@ final class UpdateManager {
     static void schedule(Context ctx){
         JobScheduler scheduler=ctx.getSystemService(JobScheduler.class);
         if(scheduler==null)return;
-        if(!prefs(ctx).getBoolean("autoUpdate",true)){scheduler.cancel(JOB);return;}
+        if(isPreview(ctx)||!prefs(ctx).getBoolean("autoUpdate",true)){scheduler.cancel(JOB);return;}
         if(scheduler.getPendingJob(JOB)==null)scheduler.schedule(new JobInfo.Builder(JOB,new ComponentName(ctx,UpdateCheckJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(6*60*60*1000L).build());
     }
     static void cacheOffer(Context ctx,JSONObject info){

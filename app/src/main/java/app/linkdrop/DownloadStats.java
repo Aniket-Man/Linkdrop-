@@ -2,23 +2,41 @@ package app.linkdrop;
 import java.util.Locale;
 final class DownloadStats {
     private long start, transferStart=-1, transferEnd=-1, bytes, previousBytes, partBytes, total;
-    private long restored;
+    private long restored, windowAt=-1,windowBytes;
     private String part="";
+    private String videoEngine="",audioEngine="";
     private double speed;
     private long eta=-1;
     DownloadStats(long start){this.start=start;}
     static long number(String s){try{double d=Double.parseDouble(s);return Double.isFinite(d)&&d>=0&&d<Long.MAX_VALUE?(long)d:-1;}catch(Exception e){return -1;}}
+    synchronized void engine(String role,String label){
+        String name=label.startsWith("aria2 TLS")?"aria2 TLS":label.startsWith("aria2")?"Adaptive aria2":
+            label.startsWith("Cronet")?label:label.startsWith("yt-dlp")?"yt-dlp":"";
+        if("video".equals(role))videoEngine=name;else if("audio".equals(role))audioEngine=name;
+    }
+    synchronized String engineSummary(){
+        if(videoEngine.isEmpty())return audioEngine;
+        return audioEngine.isEmpty()?videoEngine:"Video: "+videoEngine+" · Audio: "+audioEngine;
+    }
+    synchronized long transferSeconds(){return transferStart>=0&&transferEnd>=transferStart?(transferEnd-transferStart)/1000:-1;}
+    synchronized long transferBytes(){return Math.max(0,bytes-restored);}
     synchronized void restore(long count){if(transferStart<0)restored=Math.max(0,count);}
     synchronized void sample(String stream,long count,long expected,double rate,long seconds,long now){
         if(transferStart<0)transferStart=now;
         if(!stream.equals(part)){previousBytes+=partBytes;partBytes=0;part=stream;}
         if(count>=0)partBytes=Math.max(partBytes,count);
         bytes=previousBytes+partBytes;total=expected>=partBytes&&expected>0?previousBytes+expected:0;
-        if(rate>0&&Double.isFinite(rate))speed=rate;
-        else if(bytes>restored&&now>transferStart) speed=(bytes-restored)*1000.0/(now-transferStart);
-        eta=seconds>=0?seconds:(total>bytes&&speed>0?(long)Math.ceil((total-bytes)/speed):-1);
+        if(windowAt<0){windowAt=now;windowBytes=bytes;if(rate>0&&Double.isFinite(rate))speed=rate;}
+        else if(now-windowAt>=1000){
+            double measured=Math.max(0,bytes-windowBytes)*1000.0/(now-windowAt);
+            speed=speed<=0?measured:.35*measured+.65*speed;
+            if(speed<1)speed=0;
+            windowAt=now;windowBytes=bytes;
+        }
+        eta=total>0&&bytes>=total?0:total>bytes&&speed>0?(long)Math.ceil((total-bytes)/speed):seconds>=0?seconds:-1;
         transferEnd=now;
     }
+    synchronized void restartProgress(){transferStart=-1;transferEnd=-1;bytes=previousBytes=partBytes=total=restored=windowBytes=0;windowAt=-1;part="";speed=0;eta=-1;}
     synchronized void transferred(long actual,long now){
         if(bytes==0)bytes=actual;
         if(transferStart<0)transferStart=now;

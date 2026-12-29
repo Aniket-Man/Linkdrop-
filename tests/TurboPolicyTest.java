@@ -11,6 +11,8 @@ public final class TurboPolicyTest {
     check(TurboPolicy.jobLimit(5,900,false,false,0)==2,"slow network");
     check(TurboPolicy.jobLimit(5,100000,false,false,2)==1,"thermal");
     check(TurboPolicy.connectionCap(true,100000,true,false,0)==1,"battery saver");
+    check(TurboPolicy.connectionCap(false,100000,false,false,0)==4,"fast metered");
+    check(TurboPolicy.connectionCap(false,4000,false,false,0)==2,"slow metered");
     TurboPolicy.Controller c=new TurboPolicy.Controller();
     check(c.observe(1000,8,true,false,false)==2,"trial");
     check(c.observe(1010,8,true,false,false)==1,"weak gain reverts");
@@ -23,6 +25,7 @@ public final class TurboPolicyTest {
     ConnectionBudget b=new ConnectionBudget();b.limit(5);
     check(b.acquire("a",4)==4&&b.acquire("b",4)==1&&b.used()==5,"shared budget");
     check(b.acquire("a",1)==0&&b.acquire("c",1)==0,"no duplicate or oversubscription");
+    b.shrink("a",3);check(b.used()==4,"release completed audio slot");b.shrink("a",4);check(b.used()==4,"cannot expand lease");
     b.limit(2);b.release("b");check(b.available()==0,"drain after reduction");
     b.release("a");check(b.acquire("c",4)==2,"new reduced budget");b.release("c");b.release("c");check(b.used()==0,"idempotent cleanup");
     System.out.println("Turbo policy and shared connection budget passed");

@@ -118,6 +118,13 @@ def bundle_aria2(apk, directory):
     if (not load or interp != [b"/system/bin/linker64"+bytes(1)]
             or any(segment[7] < 16384 or (segment[2]-segment[3]) % 16384 for segment in load)):
         raise ValueError("aria2 candidate must have Android linker and 16 KB load segments.")
+    if (directory/"TLS-CANDIDATE").is_file():
+        if digest(directory/"openssl-3.5.10.tar.gz")!="809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03":
+            raise ValueError("Unverified OpenSSL source")
+        if (directory/"TLS-CANDIDATE").read_text()!="openssl-3.5.10\nno-redirects\n":
+            raise ValueError("Unexpected TLS build marker")
+        apk.write(directory/"TLS-CANDIDATE","assets/licenses/aria2/TLS-CANDIDATE")
+        apk.write(directory/"OPENSSL-LICENSE.txt","assets/licenses/aria2/OPENSSL-LICENSE.txt")
     apk.writestr("lib/arm64-v8a/libaria2c.so",binary)
     for name in ("COPYING","LICENSE.OpenSSL","AUTHORS","SHA256SUMS"):
         apk.write(directory/name,"assets/licenses/aria2/"+name)
@@ -167,7 +174,7 @@ def main():
     platform = sdk/'platforms'/'android-35'/'android.jar'
     java = Path(os.environ['JAVA_HOME'])/'bin'
     CACHE.mkdir(exist_ok=True)
-    output = options.output or ROOT/'build'/('Linkdrop-3.0.0-'+options.abi+('-preview' if options.preview else '')+'.apk')
+    output = options.output or ROOT/'build'/('Linkdrop-3.0.1-'+options.abi+('-preview' if options.preview else '')+'.apk')
     output = output.resolve()
     output.parent.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory() as temp:
